@@ -14,7 +14,7 @@
   - 本版不含数据库迁移；不改本项目的源码
   - 构建键只覆盖构建上下文：上下文不变时沿用已验证的镜像，不会因为 Debian 出了新更新而重建
 - 裁定：
-  - 2026-12-09 · 闸门被新公告与 runner 换代同时卡住，按 maintenance 模式单独修，先于 v2.6.0 合并（Claude 提议并开工，合并由 Jason 决定） · 待 Jason · 级联：无
+  - 2026-12-09 · 闸门被新公告与 runner 换代同时卡住，按 maintenance 模式单独修，先于 v2.6.0 合并（Claude 提议并开工；Jason 合并 PR #22） · Jason · 级联：无
 
 ## 三、门与发布
 
@@ -27,9 +27,11 @@
 
 **Phase 6 boxes**：
 - [x] CHANGELOG 条目（Security）
-- [ ] TECHNICAL_DEBT 定稿
+- [x] TECHNICAL_DEBT 定稿：TD-032 补记 runner 系统版本的漂移（`ubuntu-latest`）
 - [x] 旧值扫尾：`16.4.3` 在锁文件、CHANGELOG 与冻结文档之外无出处
-- [ ] tag
-- [ ] 生产部署并核对运行中的 SHA
-- [ ] 闸门读数
-- [ ] TRACK 关闭
+- [x] staging：`staging-check` 绿（48253831102）；Jason 看过 staging 并勾选 `pr-checklist`，PR #22 合并 `92d7395`
+- [x] 生产部署 + 核对 served key：production 48255376904 全绿、未回滚；`/api/build` 报 `3322c903…`，即 staging 验证过的镜像；容器内 Node v24.23.0、next 16.4.6，`libpam0g` 1.5.2-6+deb12u3、`libzstd1` 1.5.4+dfsg2-5+deb12u1、`zlib1g` 1:1.2.13.dfsg-1+deb12u1
+- [x] tag `v2.5.5`（production 工作流的 `tag` 任务）
+- [x] 各门读数（运行 / 改变了输出的拦截）：`check` 的 `npm audit` 7 / 5（功能分支上五次，拦下的是新公告）；`image` 的 VPS 指纹核对 7 / 0（五次红是检查自身坏了，不计为拦截）；`image` 的 Trivy 2 / 1（Debian 的 6 个 HIGH）；`ui` 两个分片各 2 / 0；`staging-check` 1 / 0；production `verify` 1 / 0
+- [x] 文档预算为绿
+- [x] **关版（最后一项）**：未了事项已归位（TD-032 的补记；已部署镜像无人扫描仍是 TD-031）→ `git mv TRACK.md TRACK_v2.5.5.md`
