@@ -34,6 +34,11 @@ ENV NODE_ENV=production
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 
+# Debian's security fixes reach the node base image only when that image is next rebuilt, and the image scan
+# stops a release on any fix already published: the runtime stage takes them at build time. Not in `base`,
+# which the build-key stage also starts from and must stay offline and fast.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade && rm -rf /var/lib/apt/lists/*
+
 # Everything the runtime owns belongs to the unprivileged user: pages are generated on first visit and
 # revalidated, and Next writes them under .next/cache. Copied as root they would fail with EACCES.
 COPY --chown=node:node --from=builder /app/public ./public

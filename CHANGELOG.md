@@ -4,6 +4,12 @@ All notable changes to `project-antelacus` are documented in this file.
 
 The format follows a simple project-specific version history.
 
+## v2.5.5 - 2026-12-09
+
+### Security
+- Next.js 16.4.6 closes seven flaws published since the last release, among them response mix-ups between visitors on self-hosted sites and an image-optimization bypass. `ws`, the WebSocket library underneath the Supabase client, moves to a release that fixes a memory-exhaustion denial of service.
+- The server image now installs the operating system's published security fixes when it is built, instead of waiting for the upstream Node image to be rebuilt with them.
+
 ## v2.5.4 - 2026-10-29
 
 ### Security

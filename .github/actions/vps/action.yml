@@ -28,7 +28,9 @@ runs:
         # One key type first: keyscan opens a connection per type, and they count against the rate limit.
         for types in ed25519 ecdsa,rsa; do
           while read -r line; do
-            got="$(printf '%s\n' "$line" | ssh-keygen -lf - -E sha256 | awk '{print $2}')"
+            # keyscan output can hold lines that are not keys; such a line matches nothing instead of ending the job.
+            [[ -z "$line" || "$line" == \#* ]] && continue
+            got="$(printf '%s\n' "$line" | ssh-keygen -lf - -E sha256 2>/dev/null | awk '{print $2}' || true)"
             [[ "${got#SHA256:}" == "$want" ]] && printf '%s\n' "$line" >> ~/.ssh/known_hosts
           done < <(ssh-keyscan -T 15 -t "$types" "$HOST" 2>/dev/null)
           [[ -s ~/.ssh/known_hosts ]] && break
