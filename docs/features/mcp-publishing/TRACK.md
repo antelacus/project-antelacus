@@ -26,13 +26,21 @@
   - Claude 连接器的文件传输（已核，官方文档）：只对目录内的连接器生效；按地址添加的连接器收不到文件，也收不到报错
   - Supabase Auth（已核，对生产项目的公开端点）：OAuth 服务器处于关闭状态（发现端点答 `feature_disabled`），须在控制台打开；签名密钥已是 ES256；该功能为 beta；授权同意页的地址 = 项目的 Site URL + 配置的路径，所以它只能在生产域名上；动态客户端注册是可选开关
   - 预发布（已核，`docs/DEPLOYMENT.md`）：与生产共用一个 Supabase 项目，无 service-role 密钥；在 Cloudflare Access 之后
-  - 未核，Phase 2 前须有结论：Claude Duet 能否使用按地址添加的连接器；Cloudflare 对来自 Anthropic 网段的请求是否质询；Supabase 的 OAuth 令牌能否被 `auth.getUser()` 接受；Supabase 是否声明支持 Client ID Metadata Document
+  - Claude Duet（只核到二手来源，官方文档未提）：多家接入方的说明称 Duet 沿用账号上已添加的连接器，自定义连接器在内；一篇实测称定时任务用不了自定义连接器。以 Jason 账号上的实测为准
+  - 未核，Phase 2 前须有结论：Cloudflare 对来自 Anthropic 网段的请求是否质询；Supabase 的 OAuth 令牌能否被 `auth.getUser()` 接受；Supabase 是否声明支持 Client ID Metadata Document
 - 裁定（一行一条，只记「批了什么」）：
   - 2026-11-27 · 端点放在 Next 应用内；认证用 Supabase OAuth（Jason 初判：无判断；Claude 提议，Jason 批准） · Jason · 级联：REQ（待开）
   - 2026-11-27 · Claude 可直接发布上线，图片在范围内（Jason 初判，即终判；图片的实现方式见下一条） · Jason · 级联：REQ（待开）
   - 2026-12-09 · 入口只做连接器，不做命令行工具（Jason 初判：连接器最好；Claude 反驳三点后维持） · Jason · 级联：本 TRACK 明确不做
   - 2026-12-09 · 图片走上传链接（Jason 初判为对话内直接上传，被文件传输的外部约束推翻） · Jason · 级联：本 TRACK 范围 5
   - 2026-12-09 · 开 v2.6.0，standard 模式，只读先行 · Jason · 级联：本 TRACK 范围 6
+  - 2026-12-09 · 连接器覆盖全部四种内容类型；关于页不在本版（Claude 提议，Jason 批准） · Jason · 级联：REQ（待开）
+  - 2026-12-09 · 连接器可撤回，不可删除（Claude 提议，Jason 批准） · Jason · 级联：REQ（待开）
+  - 2026-12-09 · 「存草稿」与「改变公开内容」是两个工具，存草稿的工具碰不到已发布条目（Claude 提议，Jason 批准） · Jason · 级联：REQ（待开）
+  - 2026-12-09 · 保存须带读到的版本标记，条目其间被改过即拒绝（Claude 提议，Jason 批准） · Jason · 级联：REQ（待开）
+  - 2026-12-09 · 不经发布即可在几分钟内整个停用连接器（Claude 提议，Jason 批准） · Jason · 级联：REQ（待开）、范围 7
+  - 2026-12-09 · 未发布草稿经工具结果进入 Jason 自己的 Claude 对话，接受（Claude 提议，Jason 批准） · Jason · 级联：全局约束 The Floor 一条
+- 盘问中未决：验收的客户端（Jason 初判：网页版、手机 App、Claude Code、Claude Duet 四处，他有 Duet 资格；Claude 原提议不含 Duet）；是否留版本历史（第一轮未答）
 - Phase 0 待裁：TD-031（生产镜像的定期扫描）与 TD-032（Node 版本的一致性检查）登记时写明由下一版的 Phase 0 裁定
 
 ## 二、批次
