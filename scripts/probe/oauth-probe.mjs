@@ -35,112 +35,86 @@ async function main() {
   }
   if (!meta) throw new Error('no authorization-server metadata: is the OAuth server enabled in this stack?');
 
-  // --- a synthetic admin and a synthetic non-admin
-  const password = randomBytes(16).toString('hex');
-  const mk = async (email, app_metadata) => {
-    const res = await admin('/admin/users', { method: 'POST', body: JSON.stringify({ email, password, email_confirm: true, app_metadata }) });
-    const body = await json(res);
-    if (!res.ok) throw new Error(`create ${email}: ${res.status} ${JSON.stringify(body)}`);
-    return body.id;
-  };
-  const adminId = await mk(`probe-admin-${Date.now()}@example.test`, { role: 'admin' });
-  const adminEmail = (await json(await admin(`/admin/users/${adminId}`))).email;
-  const signIn = async (email) => {
-    const res = await fetch(`${AUTH}/token?grant_type=password`, { method: 'POST', headers: { apikey: ANON, 'content-type': 'application/json' }, body: JSON.stringify({ email, password }) });
-    const body = await json(res);
-    if (!res.ok) throw new Error(`sign in: ${res.status} ${JSON.stringify(body)}`);
-    return body.access_token;
-  };
-  const session = await signIn(adminEmail);
-
   // --- dynamic client registration, as a public client
   const regUrl = meta.registration_endpoint ?? `${AUTH}/oauth/clients/register`;
-  const regRes = await fetch(regUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'probe', redirect_uris: [REDIRECT], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }) });
-  const reg = await json(regRes);
-  note('dynamic registration', { status: regRes.status, token_endpoint_auth_method: reg.token_endpoint_auth_method ?? null, has_secret: Boolean(reg.client_secret), keys: Object.keys(reg) });
-  if (!reg.client_id) throw new Error('registration gave no client_id');
-
-  // --- authorize → consent → code → token
-  const authorize = async (extra = {}) => {
-    const verifier = b64url(randomBytes(32));
-    const challenge = b64url(createHash('sha256').update(verifier).digest());
-    const q = new URLSearchParams({ response_type: 'code', client_id: reg.client_id, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 'probe', ...extra });
-    const res = await fetch(`${meta.authorization_endpoint ?? `${AUTH}/oauth/authorize`}?${q}`, { redirect: 'manual', headers: { apikey: ANON } });
-    const location = res.headers.get('location') ?? '';
-    const id = location ? new URL(location, API).searchParams.get('authorization_id') : null;
-    return { status: res.status, location: location.replace(/authorization_id=[^&]+/, 'authorization_id=…'), id, verifier };
+  const register = async () => {
+    const res = await fetch(regUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'probe', redirect_uris: [REDIRECT], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }) });
+    const reg = await json(res);
+    if (!reg.client_id) throw new Error(`registration: ${res.status}`);
+    return reg.client_id;
   };
-  const first = await authorize({ resource: 'https://www.example.test/api/mcp' });
-  note('authorize with resource parameter', { status: first.status, location: first.location, has_id: Boolean(first.id) });
-  const flow = first.id ? first : await authorize();
-  if (!first.id) note('authorize without resource parameter', { status: flow.status, location: flow.location, has_id: Boolean(flow.id) });
-  if (!flow.id) throw new Error('no authorization_id from the authorize endpoint');
-
-  const details = await as(session, `/oauth/authorizations/${flow.id}`);
-  const detailsBody = await json(details);
-  note('authorization details', { status: details.status, keys: Object.keys(detailsBody), redirect_uri: detailsBody.redirect_uri ?? detailsBody.redirect_url ?? null, client: detailsBody.client ? Object.keys(detailsBody.client) : null });
-  const consent = await as(session, `/oauth/authorizations/${flow.id}/consent`, { method: 'POST', body: JSON.stringify({ action: 'approve' }) });
-  const consentBody = await json(consent);
-  const back = consentBody.redirect_url ?? consentBody.redirect_to ?? '';
-  const code = back ? new URL(back).searchParams.get('code') : null;
-  note('consent approve', { status: consent.status, keys: Object.keys(consentBody), has_code: Boolean(code) });
-  if (!code) throw new Error('no code after consent');
-
-  const tokenRes = await fetch(meta.token_endpoint ?? `${AUTH}/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, client_id: reg.client_id, code_verifier: flow.verifier }) });
-  const token = await json(tokenRes);
-  note('token exchange', { status: tokenRes.status, keys: Object.keys(token), expires_in: token.expires_in ?? null, token_type: token.token_type ?? null });
-  if (!token.access_token) throw new Error('no access token');
-  const access = token.access_token;
-
-  // --- DQ-1: what the token carries
-  const claims = JSON.parse(Buffer.from(access.split('.')[1], 'base64url').toString());
-  note('DQ-1 claim names', Object.keys(claims));
-  note('DQ-1 app_metadata in token', claims.app_metadata ?? null);
-  note('DQ-1 role / aud / client_id present', { role: claims.role, aud: claims.aud, client_id: Boolean(claims.client_id), session_id: Boolean(claims.session_id), lifetime_s: claims.exp - claims.iat });
-
-  // --- DQ-1: does row-level security let it read drafts
-  const draft = await fetch(`${API}/rest/v1/rpc/save_content_item`, { method: 'POST', headers: { apikey: SECRET, authorization: `Bearer ${SECRET}`, 'content-type': 'application/json' }, body: JSON.stringify({ payload: { content_type: 'note', slug: `probe-draft-${Date.now()}`, title: 'probe', body_markdown: 'probe', locale: 'en', status: 'draft' } }) });
-  note('seed a draft (service role)', draft.status);
-  const drafts = async (bearer) => { const res = await fetch(`${API}/rest/v1/content_items?select=id&status=eq.draft`, { headers: { apikey: ANON, authorization: `Bearer ${bearer}` } }); const body = await json(res); return { status: res.status, rows: Array.isArray(body) ? body.length : body }; };
-  note('DQ-1 drafts visible to the OAuth token', await drafts(access));
-  note('DQ-1 drafts visible to the anon key', await drafts(ANON));
-  const is_admin = await fetch(`${API}/rest/v1/rpc/is_admin`, { method: 'POST', headers: { apikey: ANON, authorization: `Bearer ${access}`, 'content-type': 'application/json' }, body: '{}' });
-  note('DQ-1 is_admin() under the OAuth token', await json(is_admin));
-
-  // --- DQ-2: asking the Auth server who the token's user is
+  const password = randomBytes(16).toString('hex');
+  const signIn = async (email, pw = password) => {
+    const res = await fetch(`${AUTH}/token?grant_type=password`, { method: 'POST', headers: { apikey: ANON, 'content-type': 'application/json' }, body: JSON.stringify({ email, password: pw }) });
+    return { status: res.status, token: (await json(res)).access_token };
+  };
+  // One synthetic admin, one browser session, one OAuth grant: everything a scenario needs, made fresh.
+  let n = 0;
+  const fresh = async () => {
+    const email = `probe-${Date.now()}-${++n}@example.test`;
+    const made = await json(await admin('/admin/users', { method: 'POST', body: JSON.stringify({ email, password, email_confirm: true, app_metadata: { role: 'admin' } }) }));
+    const clientId = await register();
+    const session = (await signIn(email)).token;
+    const verifier = b64url(randomBytes(32));
+    const q = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: b64url(createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256', state: 'probe' });
+    const res = await fetch(`${meta.authorization_endpoint}?${q}`, { redirect: 'manual', headers: { apikey: ANON } });
+    const id = new URL(res.headers.get('location'), API).searchParams.get('authorization_id');
+    const consent = await json(await as(session, `/oauth/authorizations/${id}/consent`, { method: 'POST', body: JSON.stringify({ action: 'approve' }) }));
+    const code = new URL(consent.redirect_url).searchParams.get('code');
+    const token = await json(await fetch(meta.token_endpoint, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, client_id: clientId, code_verifier: verifier }) }));
+    if (!token.access_token) throw new Error('no access token');
+    return { id: made.id, email, clientId, session, access: token.access_token, refresh: token.refresh_token };
+  };
   const who = async (bearer) => { const res = await as(bearer, '/user'); const body = await json(res); return { status: res.status, role: body.app_metadata?.role ?? null, error: body.error_code ?? body.msg ?? null }; };
-  note('DQ-2 GET /user with the OAuth token', await who(access));
+  const drafts = async (bearer) => { const res = await fetch(`${API}/rest/v1/content_items?select=id&status=eq.draft`, { headers: { apikey: ANON, authorization: `Bearer ${bearer}` } }); const body = await json(res); return { status: res.status, rows: Array.isArray(body) ? body.length : body }; };
+  const refreshOf = async (g) => (await fetch(meta.token_endpoint, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: g.refresh, client_id: g.clientId }) })).status;
+  const alive = async (g) => ({ user: await who(g.access), drafts: await drafts(g.access), refresh: await refreshOf(g) });
+  await fetch(`${API}/rest/v1/rpc/save_content_item`, { method: 'POST', headers: { apikey: SECRET, authorization: `Bearer ${SECRET}`, 'content-type': 'application/json' }, body: JSON.stringify({ payload: { content_type: 'note', slug: `probe-draft-${Date.now()}`, title: 'probe', body_markdown: 'probe', locale: 'en', status: 'draft' } }) });
 
-  // --- DQ-3: can the token change the account
-  const put = async (payload) => { const res = await as(access, '/user', { method: 'PUT', body: JSON.stringify(payload) }); const body = await json(res); return { status: res.status, error: body.error_code ?? body.msg ?? null }; };
-  note('DQ-3 PUT /user data', await put({ data: { probe: true } }));
-  note('DQ-3 PUT /user email', await put({ email: `probe-moved-${Date.now()}@example.test` }));
-  const newPassword = randomBytes(16).toString('hex');
-  note('DQ-3 PUT /user password', await put({ password: newPassword }));
-  const relog = await fetch(`${AUTH}/token?grant_type=password`, { method: 'POST', headers: { apikey: ANON, 'content-type': 'application/json' }, body: JSON.stringify({ email: adminEmail, password: newPassword }) });
-  note('DQ-3 sign-in with the password the token set', relog.status);
-  const factors = await as(access, '/factors', { method: 'POST', body: JSON.stringify({ factor_type: 'totp', friendly_name: 'probe' }) });
-  note('DQ-3 POST /factors (enrol MFA)', factors.status);
+  // --- baseline
+  let g = await fresh();
+  const claims = JSON.parse(Buffer.from(g.access.split('.')[1], 'base64url').toString());
+  note('claims: aal / amr / scope / aud', { aal: claims.aal, amr: claims.amr?.map((m) => m.method), scope: claims.scope, aud: claims.aud });
+  note('baseline', await alive(g));
 
-  // --- DQ-2: revocation, three ways
-  note('DQ-2 after role removed: GET /user', await (async () => { await admin(`/admin/users/${adminId}`, { method: 'PUT', body: JSON.stringify({ app_metadata: { role: null } }) }); return who(access); })());
-  note('DQ-2 after role removed: drafts via RLS (token still says admin?)', await drafts(access));
-  await admin(`/admin/users/${adminId}`, { method: 'PUT', body: JSON.stringify({ app_metadata: { role: 'admin' } }) });
-  const grants = await as(session, '/user/oauth/grants');
-  const grantsBody = await json(grants);
-  note('list grants (user session)', { status: grants.status, shape: Array.isArray(grantsBody) ? `array(${grantsBody.length})` : Object.keys(grantsBody) });
-  const revoke = await as(session, `/user/oauth/grants?client_id=${encodeURIComponent(reg.client_id)}`, { method: 'DELETE' });
-  note('revoke grant (user session)', revoke.status);
-  note('DQ-2 after grant revoked: GET /user', await who(access));
-  note('DQ-2 after grant revoked: drafts via RLS', await drafts(access));
-  if (token.refresh_token) {
-    const refresh = await fetch(meta.token_endpoint ?? `${AUTH}/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: token.refresh_token, client_id: reg.client_id }) });
-    note('DQ-2 after grant revoked: refresh', refresh.status);
+  // --- A: the user revokes the grant from their own session
+  g = await fresh();
+  const grants = await as(g.session, '/user/oauth/grants');
+  note('A list grants', { status: grants.status, body: await json(grants) });
+  for (const attempt of [`/user/oauth/grants?client_id=${g.clientId}`, '/user/oauth/grants']) {
+    const res = await as(g.session, attempt, { method: 'DELETE', body: JSON.stringify({ client_id: g.clientId }) });
+    note(`A DELETE ${attempt.replace(g.clientId, '<id>')}`, { status: res.status, body: await json(res) });
+    if (res.ok) break;
   }
-  const logout = await admin(`/admin/users/${adminId}/logout`, { method: 'POST' }).catch(() => null);
-  note('admin logout of user', logout?.status ?? null);
-  await admin(`/admin/users/${adminId}`, { method: 'DELETE' });
-  note('DQ-2 after user deleted: GET /user', await who(access));
+  note('A after grant revoked', await alive(g));
+
+  // --- B: the user signs out everywhere from the browser session
+  g = await fresh();
+  note('B logout?scope=global', (await as(g.session, '/logout?scope=global', { method: 'POST' })).status);
+  note('B after global sign-out', await alive(g));
+
+  // --- C: the OAuth client is deleted with the service role
+  g = await fresh();
+  note('C delete client', (await admin(`/admin/oauth/clients/${g.clientId}`, { method: 'DELETE' })).status);
+  note('C after client deleted', await alive(g));
+
+  // --- D: the admin role is taken away
+  g = await fresh();
+  await admin(`/admin/users/${g.id}`, { method: 'PUT', body: JSON.stringify({ app_metadata: { role: null } }) });
+  note('D after role removed', await alive(g));
+
+  // --- E: what the token can do to the account (DQ-3)
+  g = await fresh();
+  const put = async (payload) => { const res = await as(g.access, '/user', { method: 'PUT', body: JSON.stringify(payload) }); const body = await json(res); return { status: res.status, error: body.error_code ?? body.msg ?? null }; };
+  note('E PUT /user email', await put({ email: `probe-moved-${Date.now()}@example.test` }));
+  g = await fresh();
+  const newPassword = randomBytes(16).toString('hex');
+  note('E PUT /user password', await put({ password: newPassword }));
+  note('E sign-in with the new password', (await signIn(g.email, newPassword)).status);
+  note('E sign-in with the old password', (await signIn(g.email)).status);
+  note('E browser session after the password change', await who(g.session));
+  note('E reauthenticate endpoint with the token', (await as(g.access, '/reauthenticate')).status);
+  note('E settings', await json(await fetch(`${AUTH}/settings`, { headers: { apikey: ANON } })));
 }
 
 main().then(() => console.log('PROBE done'), (error) => { console.log(`PROBE stopped: ${error.message}`); process.exitCode = 0; });
