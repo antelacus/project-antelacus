@@ -49,7 +49,8 @@ Update this file when:
 
 - Status: `Open` · Severity: `Low` · Area: `ci` · Identified: `2026-10-29` (v2.5.4)
 - Context: Node's major is written in three places — the `Dockerfile` base image and `node-version` in both workflows — with no `.nvmrc` as a single source, and nothing fails when they disagree or when the major reaches end of life. The production image ran 24.21.0 for two weeks after a Node security release only because no new image was built (TD-031).
-- Plan: `.nvmrc` as the one home, read by both workflows; a CI check that the `Dockerfile` major matches it and is not past end of life.
+- Context, same class: every job runs on `ubuntu-latest`, which moved to 26.04 unannounced and broke the host-key check of `.github/actions/vps` until v2.5.5.
+- Plan: `.nvmrc` as the one home, read by both workflows; a CI check that the `Dockerfile` major matches it and is not past end of life. Decide there whether the runners are pinned to an OS release.
 - Ruled on at: the next version's Phase 0.
 
 ## Findings of the 2026-09-21 scan
