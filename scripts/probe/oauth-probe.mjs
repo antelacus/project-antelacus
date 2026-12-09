@@ -64,6 +64,8 @@ async function main() {
     const location = res.headers.get('location');
     if (!location) throw new Error(`authorize gave no redirect: ${res.status} ${JSON.stringify(await json(res))}`);
     const id = new URL(location, API).searchParams.get('authorization_id');
+    // Reading the details is what ties the pending authorization to the signed-in user; consent without it is a 404.
+    await as(session, `/oauth/authorizations/${id}`);
     const consent = await json(await as(session, `/oauth/authorizations/${id}/consent`, { method: 'POST', body: JSON.stringify({ action: 'approve' }) }));
     if (!consent.redirect_url) throw new Error(`consent: ${JSON.stringify(consent)} (signed in: ${Boolean(session)}, user made: ${Boolean(made.id)})`);
     const code = new URL(consent.redirect_url).searchParams.get('code');
