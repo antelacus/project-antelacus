@@ -20,7 +20,10 @@
 
 **评审发现登记**：maintenance 模式不触发 Codex；改动不涉及源码，不跑 `/code-review`。
 
-**Phase 4 证据**：待 CI。
+**Phase 4 证据**：
+- 修复前：功能分支上连续五次运行（48223221365 … 48251908773）`check` 与 `image` 双红
+- 运行 48253099192：`check` 转绿（审计 0 条）；`image` 越过 VPS 一步，停在镜像扫描——6 个 HIGH，全在基础镜像的 Debian 包里 → 范围 4
+- 运行 48253831102（`41ac59d`）全绿：`check`、`ui` 两个分片（含 admin 的登录、保存、发布）、`image`（构建日志：16 个包被升级；扫描通过）、`staging-check`
 
 **Phase 6 boxes**：
 - [x] CHANGELOG 条目（Security）
