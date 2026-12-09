@@ -1,0 +1,37 @@
+# EXPLORATORY — deleted before the version PR. Runs scripts/probe/oauth-probe.mjs against a local Supabase
+# stack with the OAuth server switched on; touches nothing outside the runner.
+name: Probe (OAuth)
+on:
+  push:
+    branches: [feat/mcp-publishing]
+    paths: ['scripts/probe/**', '.github/workflows/probe-oauth.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Stack with the OAuth server on
+        run: |
+          cat >> supabase/config.toml <<'TOML'
+
+          [auth.oauth_server]
+          enabled = true
+          authorization_url_path = "/admin/oauth/consent"
+          allow_dynamic_registration = true
+          TOML
+          npx --no-install supabase start -x imgproxy,postgres-meta,mailpit,studio,edge-runtime,logflare,vector,supavisor,realtime
+      - name: Probe
+        run: |
+          eval "$(npx --no-install supabase status -o env | grep -E '^(API_URL|PUBLISHABLE_KEY|SECRET_KEY)=')"
+          export API_URL PUBLISHABLE_KEY SECRET_KEY
+          node scripts/probe/oauth-probe.mjs
+      - if: always()
+        run: npx --no-install supabase stop --no-backup || true
