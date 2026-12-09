@@ -43,6 +43,9 @@ async function main() {
     if (!reg.client_id) throw new Error(`registration: ${res.status}`);
     return reg.client_id;
   };
+  const AUTHORIZE = meta.authorization_endpoint ?? `${AUTH}/oauth/authorize`;
+  const TOKEN = meta.token_endpoint ?? `${AUTH}/oauth/token`;
+  note('endpoints from metadata', { authorization_endpoint: meta.authorization_endpoint ?? null, token_endpoint: meta.token_endpoint ?? null });
   const password = randomBytes(16).toString('hex');
   const signIn = async (email, pw = password) => {
     const res = await fetch(`${AUTH}/token?grant_type=password`, { method: 'POST', headers: { apikey: ANON, 'content-type': 'application/json' }, body: JSON.stringify({ email, password: pw }) });
@@ -57,17 +60,20 @@ async function main() {
     const session = (await signIn(email)).token;
     const verifier = b64url(randomBytes(32));
     const q = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: b64url(createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256', state: 'probe' });
-    const res = await fetch(`${meta.authorization_endpoint}?${q}`, { redirect: 'manual', headers: { apikey: ANON } });
-    const id = new URL(res.headers.get('location'), API).searchParams.get('authorization_id');
+    const res = await fetch(`${AUTHORIZE}?${q}`, { redirect: 'manual', headers: { apikey: ANON } });
+    const location = res.headers.get('location');
+    if (!location) throw new Error(`authorize gave no redirect: ${res.status} ${JSON.stringify(await json(res))}`);
+    const id = new URL(location, API).searchParams.get('authorization_id');
     const consent = await json(await as(session, `/oauth/authorizations/${id}/consent`, { method: 'POST', body: JSON.stringify({ action: 'approve' }) }));
+    if (!consent.redirect_url) throw new Error(`consent: ${JSON.stringify(consent)} (signed in: ${Boolean(session)}, user made: ${Boolean(made.id)})`);
     const code = new URL(consent.redirect_url).searchParams.get('code');
-    const token = await json(await fetch(meta.token_endpoint, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, client_id: clientId, code_verifier: verifier }) }));
+    const token = await json(await fetch(TOKEN, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, client_id: clientId, code_verifier: verifier }) }));
     if (!token.access_token) throw new Error('no access token');
     return { id: made.id, email, clientId, session, access: token.access_token, refresh: token.refresh_token };
   };
   const who = async (bearer) => { const res = await as(bearer, '/user'); const body = await json(res); return { status: res.status, role: body.app_metadata?.role ?? null, error: body.error_code ?? body.msg ?? null }; };
   const drafts = async (bearer) => { const res = await fetch(`${API}/rest/v1/content_items?select=id&status=eq.draft`, { headers: { apikey: ANON, authorization: `Bearer ${bearer}` } }); const body = await json(res); return { status: res.status, rows: Array.isArray(body) ? body.length : body }; };
-  const refreshOf = async (g) => (await fetch(meta.token_endpoint, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: g.refresh, client_id: g.clientId }) })).status;
+  const refreshOf = async (g) => (await fetch(TOKEN, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: g.refresh, client_id: g.clientId }) })).status;
   const alive = async (g) => ({ user: await who(g.access), drafts: await drafts(g.access), refresh: await refreshOf(g) });
   await fetch(`${API}/rest/v1/rpc/save_content_item`, { method: 'POST', headers: { apikey: SECRET, authorization: `Bearer ${SECRET}`, 'content-type': 'application/json' }, body: JSON.stringify({ payload: { content_type: 'note', slug: `probe-draft-${Date.now()}`, title: 'probe', body_markdown: 'probe', locale: 'en', status: 'draft' } }) });
 
