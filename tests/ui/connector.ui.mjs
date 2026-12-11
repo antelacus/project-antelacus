@@ -63,24 +63,35 @@ test('acceptance mcp-publishing §5.3-a a new draft is invisible to the public a
   assert.equal((await mcp.call('get_item', { type: 'post', slug })).item.title, 'Draft');
 });
 
+// A route handler's request to rebuild pages lands in the cache just after its response is sent (DESIGN
+// §8.5). The pause is not a retry: after it, the one next visit must already be the new page.
+const landed = () => new Promise((resolve) => setTimeout(resolve, 500));
+
 test('acceptance mcp-publishing §5.4-a/-b each type: draft → publish → retitle → unpublish → publish again keeps the first publication time', async () => {
   const { anonymousHtml } = await h();
   const { connect, SECTION } = await c();
   const mcp = await connect();
+  // One publish-level call: it must have saved and asked for the rebuild.
+  const change = async (input) => {
+    const result = await mcp.call('publish_change', input);
+    assert.deepEqual([result.ok, result.refresh_requested], [true, true], `${input.action}: ${JSON.stringify(result)}`);
+    await landed();
+    return result;
+  };
   for (const type of ['post', 'note', 'gallery', 'project']) {
     const slug = `flow-${type}-${Date.now()}`;
     const list = `/en/${SECTION[type]}`;
     await anonymousHtml(list); // warm the caches, so the next visit proves the invalidation
     let { id, version } = await mcp.call('save_draft', { type, slug, locale: 'en', title: `First ${slug}`, body: 'text' });
-    ({ version } = await mcp.call('publish_change', { id, version, action: 'publish' }));
+    ({ version } = await change({ id, version, action: 'publish' }));
     assert.match(await anonymousHtml(list), new RegExp(`First ${slug}`), `${type}: published but not listed`);
     const firstPublished = (await mcp.call('get_item', { type, slug })).item.published_at;
-    ({ version } = await mcp.call('publish_change', { id, version, action: 'update', title: `Second ${slug}` }));
+    ({ version } = await change({ id, version, action: 'update', title: `Second ${slug}` }));
     assert.match(await anonymousHtml(`${list}/${slug}`), new RegExp(`Second ${slug}`), `${type}: the new title is not on the next visit`);
-    ({ version } = await mcp.call('publish_change', { id, version, action: 'unpublish' }));
+    ({ version } = await change({ id, version, action: 'unpublish' }));
     assert.doesNotMatch(await anonymousHtml(list), new RegExp(slug), `${type}: unpublished but still listed`);
     assert.equal((await fetch(`${mcp.base}${list}/${slug}`)).status, 404);
-    await mcp.call('publish_change', { id, version, action: 'publish' });
+    await change({ id, version, action: 'publish' });
     assert.equal((await mcp.call('get_item', { type, slug })).item.published_at, firstPublished, `${type}: the publication time moved`);
   }
 });
@@ -105,7 +116,8 @@ test('acceptance mcp-publishing §5.5-c/-d/-f three images uploaded at 375px bec
   assert.ok(blocks.slice(1).every((block) => block.mimeType === 'image/jpeg' && block.data.length > 100), 'a thumbnail is empty');
   const album = [images[2], images[0], images[1]].map((image, i) => ({ public_url: image.url, storage_path: image.path, alt_text: `alt ${i}`, sort_order: i }));
   const { id, version } = await mcp.call('save_draft', { type: 'gallery', slug, locale: 'en', title: slug, body: `![in body](${images[0].url})`, cover: images[2].url, images: album });
-  await mcp.call('publish_change', { id, version, action: 'publish' });
+  assert.equal((await mcp.call('publish_change', { id, version, action: 'publish' })).refresh_requested, true);
+  await landed();
   const html = await anonymousHtml(`/en/gallery/${slug}`);
   const position = (text) => html.indexOf(text);
   assert.ok(position('alt 0') > -1 && position('alt 0') < position('alt 1') && position('alt 1') < position('alt 2'), 'the album is not in the order written');

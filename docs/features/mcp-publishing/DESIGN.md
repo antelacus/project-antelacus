@@ -166,7 +166,7 @@
 - nginx 把裸域名 301 到带 `www` 的域名：连接器地址固定为 `https://www.antelacus.com/api/mcp`，资源元数据里的 `resource` 与它逐字相等。
 
 ### 8.5 Next 与 SDK
-- `updateTag` 只能在 Server Action 里调用。路由处理器里让标签立即失效用 `revalidateTag(tag, { expire: 0 })`（16.4.5 的文档；落码时以装的版本的类型为准）。
+- `updateTag` 只能在 Server Action 里调用。路由处理器里让标签立即失效用 `revalidateTag(tag, { expire: 0 })`（16.4.5 的文档；落码时以装的版本的类型为准）。路由处理器里发出的失效请求，Next 在响应发出之后才写进缓存（16.4.6 的源码：`pendingWaitUntil`）：工具答「已请求刷新」时，公开页面可能还要片刻才更新。
 - `@modelcontextprotocol/server` 2.x 提供面向标准 `Request`/`Response` 的无状态处理器与 Bearer 校验门，校验结果以 `authInfo` 传给工具。它要求 zod 4 与 Node 20 以上，本项目满足。
 
 ## 9 其他设计
