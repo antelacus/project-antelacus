@@ -52,7 +52,7 @@ test('acceptance mcp-publishing §5.2-a/-b, §5.6-a/-e on the stack: a real auth
   }
 });
 
-test('acceptance mcp-publishing §5.3-a a new draft is invisible to the public and readable through the connector', { todo: 'Batch 3' }, async () => {
+test('acceptance mcp-publishing §5.3-a a new draft is invisible to the public and readable through the connector', async () => {
   const { anonymousHtml } = await h();
   const { connect } = await c();
   const mcp = await connect();
@@ -63,7 +63,7 @@ test('acceptance mcp-publishing §5.3-a a new draft is invisible to the public a
   assert.equal((await mcp.call('get_item', { type: 'post', slug })).item.title, 'Draft');
 });
 
-test('acceptance mcp-publishing §5.4-a/-b each type: draft → publish → retitle → unpublish → publish again keeps the first publication time', { todo: 'Batch 3' }, async () => {
+test('acceptance mcp-publishing §5.4-a/-b each type: draft → publish → retitle → unpublish → publish again keeps the first publication time', async () => {
   const { anonymousHtml } = await h();
   const { connect, SECTION } = await c();
   const mcp = await connect();

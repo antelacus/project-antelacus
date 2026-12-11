@@ -9,6 +9,9 @@ import {
   type AuthInfo,
 } from '@modelcontextprotocol/server';
 
+import { revalidateTag } from 'next/cache';
+
+import { getAdminServiceRoleClient } from '@/lib/server/admin-auth';
 import { callTool, readMode, TOOLS, toolsFor, type ToolDeps } from '@/lib/server/connector';
 import { connectorUrl } from '@/lib/server/connector/config';
 import { askAuth, verifyConnectorToken } from '@/lib/server/connector/verify';
@@ -81,7 +84,16 @@ async function handle(request: Request): Promise<Response> {
   const mode = await readMode(readClient);
   if (mode === 'off') return refusal(503, 'The connector is switched off.');
 
-  const deps: ToolDeps = { mode, readClient, origin: address.origin };
+  const deps: ToolDeps = {
+    mode,
+    readClient,
+    // The token is checked again where the writing client is handed out; nothing here vouches for it.
+    writeClient: () => getAdminServiceRoleClient({ kind: 'token', token: auth.token }),
+    // updateTag is a Server Action's; from a route the tag is expired at once instead.
+    invalidate: (tag) => { revalidateTag(tag, { expire: 0 }); },
+    log: (line) => console.log(`[connector] ${line}`),
+    origin: address.origin,
+  };
   return handler.fetch(request, { authInfo: { ...auth, extra: { deps } } });
 }
 

@@ -22,8 +22,10 @@ const load = (path: string): Promise<any> => import(path);
 const connector = () => load('../src/lib/server/connector/index.js');
 
 type Row = Record<string, unknown>;
+// Ids are what the database issues: the publishing core refuses anything else.
+const I1 = '00000000-0000-4000-8000-000000000001';
 const item = (over: Row = {}): Row => ({
-  id: 'i1', content_type: 'post', locale: 'en', slug: 'hello', title: 'Hello', summary: null,
+  id: I1, content_type: 'post', locale: 'en', slug: 'hello', title: 'Hello', summary: null,
   body_markdown: 'one two one', status: 'draft', published_at: null, updated_at: '2026-01-01T00:00:00+00:00',
   revision: 3, cover_image_url: null, seo_title: null, seo_description: null, extra_metadata: {},
   content_item_tags: [], gallery_images: [], project_links: [], ...over,
@@ -131,26 +133,26 @@ test('acceptance §5.2-c reading an item that does not exist says so', async () 
 
 // ---------- §5.3 saving drafts ----------
 
-test('acceptance §5.3-b the draft tool refuses a published item and leaves it alone', { todo: 'Batch 3' }, async () => {
+test('acceptance §5.3-b the draft tool refuses a published item and leaves it alone', async () => {
   const { callTool } = await connector();
   const w = world([item({ status: 'published' })]);
-  const result = await callTool('save_draft', { id: 'i1', version: '3', title: 'Changed' }, w.deps);
+  const result = await callTool('save_draft', { id: I1, version: '3', title: 'Changed' }, w.deps);
   assert.equal(result.ok, false);
   assert.match(result.next, /publish_change/);
   assert.deepEqual(w.saves(), []);
 });
 
-test('acceptance §5.3-c a stale version is refused with the current one, and the caller\'s version is what reaches the database', { todo: 'Batch 3' }, async () => {
+test('acceptance §5.3-c a stale version is refused with the current one, and the caller\'s version is what reaches the database', async () => {
   const { callTool } = await connector();
   const w = world([item()]);
-  const stale = await callTool('save_draft', { id: 'i1', version: '2', title: 'Changed' }, w.deps);
+  const stale = await callTool('save_draft', { id: I1, version: '2', title: 'Changed' }, w.deps);
   assert.deepEqual([stale.ok, stale.reason, stale.current_version], [false, 'version_conflict', '3']);
   assert.deepEqual(w.saves(), []);
-  await callTool('save_draft', { id: 'i1', version: '3', title: 'Changed' }, w.deps);
+  await callTool('save_draft', { id: I1, version: '3', title: 'Changed' }, w.deps);
   assert.equal(w.saves()[0].expect_revision, '3');
 });
 
-test('acceptance §5.3-d a new draft is insert-only: the save carries the expectation that nothing is there', { todo: 'Batch 3' }, async () => {
+test('acceptance §5.3-d a new draft is insert-only: the save carries the expectation that nothing is there', async () => {
   const { callTool } = await connector();
   const w = world([]);
   await callTool('save_draft', { type: 'post', slug: 'fresh', locale: 'en', title: 'Fresh', body: 'text' }, w.deps);
@@ -158,24 +160,24 @@ test('acceptance §5.3-d a new draft is insert-only: the save carries the expect
   assert.equal(w.saves()[0].status, 'draft');
 });
 
-test('acceptance §5.3-e submitting only the title keeps the body, tags, images and links', { todo: 'Batch 3' }, async () => {
+test('acceptance §5.3-e submitting only the title keeps the body, tags, images and links', async () => {
   const { callTool } = await connector();
   const w = world([item({ content_item_tags: [{ content_tags: { name: 'Travel', slug: 'travel' } }], project_links: [{ label: 'Repo', url: 'https://example.com', link_type: 'repository' }] })]);
-  await callTool('save_draft', { id: 'i1', version: '3', title: 'Only this' }, w.deps);
+  await callTool('save_draft', { id: I1, version: '3', title: 'Only this' }, w.deps);
   const saved = w.saves()[0];
   assert.deepEqual([saved.title, saved.body_markdown, saved.tags, (saved.links as Row[]).length], ['Only this', 'one two one', ['Travel'], 1]);
 });
 
-test('acceptance §5.3-f an exact replacement must match once; zero or two matches change nothing', { todo: 'Batch 3' }, async () => {
+test('acceptance §5.3-f an exact replacement must match once; zero or two matches change nothing', async () => {
   const { callTool } = await connector();
   const w = world([item()]);
   for (const find of ['absent', 'one']) {
-    const result = await callTool('save_draft', { id: 'i1', version: '3', body_replace: { find, replace: 'x' } }, w.deps);
+    const result = await callTool('save_draft', { id: I1, version: '3', body_replace: { find, replace: 'x' } }, w.deps);
     assert.equal(result.ok, false, `"${find}"`);
   }
-  assert.equal((await callTool('save_draft', { id: 'i1', version: '3', body: 'all', body_replace: { find: 'two', replace: 'x' } }, w.deps)).ok, false, 'both body forms at once');
+  assert.equal((await callTool('save_draft', { id: I1, version: '3', body: 'all', body_replace: { find: 'two', replace: 'x' } }, w.deps)).ok, false, 'both body forms at once');
   assert.deepEqual(w.saves(), []);
-  await callTool('save_draft', { id: 'i1', version: '3', body_replace: { find: 'two', replace: '2' } }, w.deps);
+  await callTool('save_draft', { id: I1, version: '3', body_replace: { find: 'two', replace: '2' } }, w.deps);
   assert.equal(w.saves()[0].body_markdown, 'one 2 one');
 });
 
@@ -201,36 +203,36 @@ test('acceptance §5.3-g one validator for both doors refuses a bad slug, a java
   assert.doesNotMatch(action, /isValidSlug|isAllowedImageUrl|isSafeExternalUrl|from 'zod'/);
 });
 
-test('acceptance §5.3-i a connector save asks the database to keep existing tag names', { todo: 'Batch 3' }, async () => {
+test('acceptance §5.3-i a connector save asks the database to keep existing tag names', async () => {
   const { callTool } = await connector();
   const w = world([item()]);
-  await callTool('save_draft', { id: 'i1', version: '3', tags: ['travel'] }, w.deps);
+  await callTool('save_draft', { id: I1, version: '3', tags: ['travel'] }, w.deps);
   assert.equal(w.saves()[0].keep_tag_names, true);
 });
 
 // ---------- §5.4 publish-level operations ----------
 
-test('acceptance §5.4-c the tool list is the agreed seven and nothing deletes', { todo: 'Batch 3' }, async () => {
+test('acceptance §5.4-c the tool list is the agreed seven and nothing deletes', { todo: 'Batch 4' }, async () => {
   const { toolsFor } = await connector();
   assert.deepEqual(toolsFor('full').sort(), ['get_item', 'get_upload_link', 'list_items', 'list_tags', 'list_uploads', 'publish_change', 'save_draft']);
   assert.deepEqual(toolsFor('full').filter((name: string) => /delete|remove|destroy/.test(name)), []);
 });
 
-test('acceptance §5.4-d a publish-level call with a stale version is refused and saves nothing', { todo: 'Batch 3' }, async () => {
+test('acceptance §5.4-d a publish-level call with a stale version is refused and saves nothing', async () => {
   const { callTool } = await connector();
   const w = world([item({ status: 'published' })]);
   for (const action of ['update', 'unpublish']) {
-    const result = await callTool('publish_change', { id: 'i1', version: '2', action }, w.deps);
+    const result = await callTool('publish_change', { id: I1, version: '2', action }, w.deps);
     assert.deepEqual([result.ok, result.reason], [false, 'version_conflict'], action);
   }
-  assert.equal((await callTool('publish_change', { id: 'i1', version: '3', action: 'publish' }, w.deps)).ok, false, 'publishing what is already published');
+  assert.equal((await callTool('publish_change', { id: I1, version: '3', action: 'publish' }, w.deps)).ok, false, 'publishing what is already published');
   assert.deepEqual([w.saves(), w.invalidated], [[], []]);
 });
 
-test('acceptance §5.4-e when the refresh request throws, the result still says saved and names the delay', { todo: 'Batch 3' }, async () => {
+test('acceptance §5.4-e when the refresh request throws, the result still says saved and names the delay', async () => {
   const { callTool } = await connector();
   const w = world([item()], { invalidate: () => { throw new Error('no store'); } });
-  const result = await callTool('publish_change', { id: 'i1', version: '3', action: 'publish' }, w.deps);
+  const result = await callTool('publish_change', { id: I1, version: '3', action: 'publish' }, w.deps);
   assert.equal(result.ok, true);
   assert.equal(result.refresh_requested, false);
   assert.match(result.message, /已保存.*一小时|saved.*hour/i);
@@ -280,23 +282,23 @@ test('acceptance §5.6-a switched off, every call is refused; an unreadable swit
   assert.equal(await readMode({ from: () => { throw new Error('unreachable'); } }), 'off');
 });
 
-test('acceptance §5.6-e read-only lists the read tools alone and refuses every write tool by name', { todo: 'Batch 3' }, async () => {
+test('acceptance §5.6-e read-only lists the read tools alone and refuses every write tool by name', async () => {
   const { callTool, toolsFor } = await connector();
   assert.deepEqual(toolsFor('read').sort(), ['get_item', 'list_items', 'list_tags']);
   const w = world([item()], { mode: 'read', storage: storageOf(1) });
   const writes: [string, Row][] = [
-    ['save_draft', { id: 'i1', version: '3', title: 'x' }], ['publish_change', { id: 'i1', version: '3', action: 'publish' }],
+    ['save_draft', { id: I1, version: '3', title: 'x' }], ['publish_change', { id: I1, version: '3', action: 'publish' }],
     ['get_upload_link', { type: 'post', slug: 'hello' }], ['list_uploads', { type: 'post', slug: 'hello' }],
   ];
   for (const [name, input] of writes) assert.equal((await callTool(name, input, w.deps)).ok, false, name);
   assert.deepEqual(w.saves(), []);
 });
 
-test('acceptance §5.6-c / §6-a an accepted and a refused write each leave one line with the five fields and nothing secret', { todo: 'Batch 3' }, async () => {
+test('acceptance §5.6-c / §6-a an accepted and a refused write each leave one line with the five fields and nothing secret', async () => {
   const { callTool } = await connector();
   const w = world([item()]);
-  await callTool('save_draft', { id: 'i1', version: '3', body: 'SECRET-BODY' }, w.deps);
-  await callTool('save_draft', { id: 'i1', version: '1', body: 'SECRET-BODY' }, w.deps);
+  await callTool('save_draft', { id: I1, version: '3', body: 'SECRET-BODY' }, w.deps);
+  await callTool('save_draft', { id: I1, version: '1', body: 'SECRET-BODY' }, w.deps);
   await callTool('list_items', {}, w.deps);
   assert.equal(w.lines.length, 2, 'one line per write call, none for a read');
   for (const line of w.lines) {

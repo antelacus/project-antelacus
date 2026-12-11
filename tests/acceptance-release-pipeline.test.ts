@@ -269,6 +269,8 @@ test('acceptance §5.8-d the service-role client is reached only from write path
   assert.deepEqual(users, [
     'src/app/admin/(protected)/content/actions.ts',
     'src/app/admin/(protected)/pages/actions.ts',
+    // The connector's writes (mcp-publishing): by the token's road of the same hand-out.
+    'src/app/api/mcp/route.ts',
     'src/lib/server/media.ts',
   ]);
   assert.doesNotMatch(read('src/lib/server/admin-auth.ts'), /SUPABASE_ADMIN_EMAILS|getSupabaseAdminEmails/, 'admins still come from the env');

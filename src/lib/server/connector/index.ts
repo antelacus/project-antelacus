@@ -2,12 +2,14 @@ import 'server-only';
 
 import { z } from 'zod';
 
-import { stringMetadata } from '@/lib/content-row';
 import { CONTENT_TYPES } from '@/lib/content-types';
-import { getAdminRow, listAdminSummaries, listTags, type ContentClient } from '@/lib/server/content-repo';
+import { getAdminRow, getAdminRowById, listAdminSummaries, listTags, type AnyRow, type ContentClient } from '@/lib/server/content-repo';
 import { contentStatusSchema, contentTypeSchema, type ContentType } from '@/lib/server/database.types';
+import { publishContent, type PublishOutcome } from '@/lib/server/publishing';
+import { applyChanges, changesShape, draftOf, emptyFields, errorsByToolField, fieldsOf, previewUrl, publicUrl, type Changes, type ItemFields } from './item';
 import type { ConnectorMode } from './state';
 
+export { EDITABLE_FIELDS, FIELDS } from './item';
 export { readMode, type ConnectorMode } from './state';
 
 // What Claude can do on this site, all of it: the tools below and nothing else. One table says what each
@@ -19,54 +21,67 @@ export type ToolDeps = {
   mode: ConnectorMode;
   /** Reads as the connector account: row-level security decides what it sees. */
   readClient: ContentClient;
+  /** The client that may write, fetched only by a save that has passed validation. */
+  writeClient: () => Promise<ContentClient>;
+  /** Asks for the public pages of a content type to be rebuilt. May throw. */
+  invalidate: (tag: string) => void;
+  /** Takes the one line a write call leaves behind. */
+  log: (line: string) => void;
   /** The site's public origin, for the addresses a result carries. */
   origin: string;
 };
 
 export type ToolResult = { ok: true; [key: string]: unknown } | { ok: false; reason: string; next?: string; [key: string]: unknown };
 
-/** The item's fields as a tool names them → as the publishing core names them (the admin form's names). */
-export const FIELDS = {
-  slug: 'slug', title: 'title', locale: 'lang', summary: 'summary', body: 'content', tags: 'tags', cover: 'cover',
-  display_date: 'displayDate', seo_title: 'seoTitle', seo_description: 'seoDescription', images: 'images', links: 'links',
-} as const;
-export const EDITABLE_FIELDS = Object.keys(FIELDS) as (keyof typeof FIELDS)[];
+const READ_AGAIN = 'Read the item again with get_item and repeat the change on what it holds now.';
 
-type Row = NonNullable<Awaited<ReturnType<typeof getAdminRow>>> & {
-  gallery_images?: { storage_path: string; public_url: string; alt_text: string | null; sort_order: number; captured_at: string | null }[] | null;
-  project_links?: { label: string; url: string; link_type: string }[] | null;
-};
-
-// The row as a tool shows it: every editable field under its tool name, whatever the type, plus what a
-// reader needs to act on it next.
-function itemOf(type: ContentType, row: Row) {
-  return {
-    id: row.id,
-    type,
-    status: row.status,
-    published_at: row.published_at,
-    updated_at: row.updated_at,
-    slug: row.slug,
-    title: row.title,
-    locale: row.locale,
-    summary: row.summary ?? null,
-    body: row.body_markdown,
-    tags: (row.content_item_tags ?? []).map((entry) => entry.content_tags?.name).filter((name): name is string => Boolean(name)),
-    cover: row.cover_image_url ?? null,
-    display_date: stringMetadata(row.extra_metadata, 'displayDate') ?? null,
-    seo_title: row.seo_title ?? null,
-    seo_description: row.seo_description ?? null,
-    images: [...(row.gallery_images ?? [])].sort((a, b) => a.sort_order - b.sort_order).map(({ storage_path, public_url, alt_text, captured_at }) => ({ storage_path, public_url, alt_text, captured_at })),
-    links: (row.project_links ?? []).map(({ label, url, link_type }) => ({ label, url, link_type })),
-  };
+// What the publishing core answered, as a tool result. `done` names what a success did.
+function resultOf(outcome: PublishOutcome, type: ContentType, done: string, { origin }: ToolDeps): ToolResult {
+  if (outcome.ok) {
+    return { ok: true, result: done, id: outcome.id, type, slug: outcome.slug, status: outcome.status, version: outcome.version, preview_url: previewUrl(origin, type, outcome.slug) };
+  }
+  switch (outcome.reason) {
+    case 'invalid':
+      return { ok: false, reason: 'invalid', errors: errorsByToolField(outcome.errors), next: 'Correct the fields named in errors and call again. Nothing was saved.' };
+    case 'version_conflict':
+      return { ok: false, reason: 'version_conflict', current_version: outcome.currentVersion, next: `The item changed since it was read. ${READ_AGAIN}` };
+    case 'already_exists':
+      return { ok: false, reason: 'already_exists', next: `A ${type} with this slug already exists and was not touched. Read it with get_item, or choose another slug.` };
+    case 'not_found':
+      return { ok: false, reason: 'not_found', next: 'No item has this id. list_items shows what exists.' };
+    case 'read_only':
+      return { ok: false, reason: 'read_only', next: 'This environment cannot be written to.' };
+  }
 }
 
-const previewUrl = (origin: string, type: ContentType, slug: string) => `${origin}/admin/content/${type}/${encodeURIComponent(slug)}?preview=1`;
-// Unprefixed: the site sends each visitor to their own language.
-const publicUrl = (origin: string, type: ContentType, slug: string) => `${origin}/${CONTENT_TYPES[type].section}/${encodeURIComponent(slug)}`;
+// The item a change addresses, if the caller's version is still the item's. The caller's version — never
+// the one just read — is what goes on to the database, which compares again under a lock on the row.
+async function itemToChange(id: string, version: string, { readClient }: ToolDeps): Promise<{ row: AnyRow } | { refusal: ToolResult }> {
+  const row = await getAdminRowById(readClient, id);
+  if (!row) return { refusal: { ok: false, reason: 'not_found', next: 'No item has this id. list_items shows what exists.' } };
+  const about = { type: row.content_type, slug: row.slug };
+  if (String(row.revision ?? '') !== version) {
+    return { refusal: { ok: false, reason: 'version_conflict', current_version: String(row.revision ?? ''), ...about, next: `The item changed since it was read. ${READ_AGAIN}` } };
+  }
+  return { row };
+}
+
+const metadataOf = (row: AnyRow) =>
+  row.extra_metadata && typeof row.extra_metadata === 'object' && !Array.isArray(row.extra_metadata) ? (row.extra_metadata as Record<string, unknown>) : undefined;
+
+async function saveChanged(row: AnyRow, changes: Changes, status: 'draft' | 'published', done: string, version: string, deps: ToolDeps): Promise<ToolResult> {
+  const about = { type: row.content_type, slug: row.slug };
+  const changed = applyChanges(fieldsOf(row), changes);
+  if (!changed.ok) return { ...changed, ...about };
+  const item = draftOf(row.content_type, changed.fields, { id: row.id, status, metadata: metadataOf(row) });
+  const result = resultOf(await publishContent(deps.writeClient, item, { kind: 'version', version }), row.content_type, done, deps);
+  return result.ok ? result : { ...about, ...result };
+}
 
 type Tool<S extends z.ZodType = z.ZodType> = {
   kind: 'read' | 'write';
+  /** Leaves a line in the log, refused or not (REQ §5.6 rule 3). */
+  traced?: true;
   description: string;
   input: S;
   run: (input: z.infer<S>, deps: ToolDeps) => Promise<ToolResult>;
@@ -89,11 +104,11 @@ export const TOOLS: Record<string, Tool> = {
     description: 'Read one content item in full: every editable field, its id, its status, and the version to send back with any change. preview_url opens it in the site\'s admin; a published item also has its public_url.',
     input: z.object({ type: contentTypeSchema, slug: z.string() }),
     async run({ type, slug }, { readClient, origin }) {
-      const row = (await getAdminRow(readClient, type, slug)) as Row | null;
+      const row = await getAdminRow(readClient, type, slug);
       if (!row) return { ok: false, reason: 'not_found', next: `There is no ${type} with the slug "${slug}". list_items shows what exists.` };
       return {
         ok: true,
-        item: itemOf(type, row),
+        item: { id: row.id, type, status: row.status, published_at: row.published_at, updated_at: row.updated_at, ...fieldsOf(row) },
         version: String(row.revision ?? ''),
         preview_url: previewUrl(origin, type, row.slug),
         ...(row.status === 'published' ? { public_url: publicUrl(origin, type, row.slug) } : {}),
@@ -108,6 +123,78 @@ export const TOOLS: Record<string, Tool> = {
       return { ok: true, tags: await listTags(readClient) };
     },
   }),
+  save_draft: tool({
+    kind: 'write',
+    traced: true,
+    description: 'Create a draft, or change one. Nothing this tool saves is public. To create: type, slug, locale, title and the other fields. To change: id and version from get_item, and only the fields to change — the rest stay as they are. It refuses an item that is already published: that is publish_change.',
+    input: z.object({
+      type: contentTypeSchema.optional().describe('For a new item.'),
+      id: z.string().uuid().optional().describe('For a change: the item\'s id from get_item.'),
+      version: z.string().optional().describe('For a change: the version get_item returned.'),
+      ...changesShape,
+    }),
+    async run({ type, id, version, ...changes }, deps) {
+      if (id) {
+        if (!version) return { ok: false, reason: 'invalid_input', next: 'A change needs the version get_item returned.' };
+        const found = await itemToChange(id, version, deps);
+        if ('refusal' in found) return found.refusal;
+        if (found.row.status === 'published') {
+          return { ok: false, reason: 'published', type: found.row.content_type, slug: found.row.slug, next: 'This item is published, and save_draft never changes what is public. Use publish_change with action "update" (or "unpublish" first).' };
+        }
+        return saveChanged(found.row, changes, 'draft', 'saved', version, deps);
+      }
+      if (!type || !changes.slug || !changes.locale) {
+        return { ok: false, reason: 'invalid_input', next: 'A new item needs type, slug and locale; a change to an existing one needs id and version.' };
+      }
+      const fresh = applyChanges(emptyFields(), changes);
+      if (!fresh.ok) return { ...fresh, type, slug: changes.slug };
+      // Insert only: a slug already taken is answered, never overwritten.
+      const outcome = await publishContent(deps.writeClient, draftOf(type, fresh.fields as ItemFields, { status: 'draft' }), { kind: 'absent' });
+      const result = resultOf(outcome, type, 'saved', deps);
+      return result.ok ? result : { type, slug: changes.slug, ...result };
+    },
+  }),
+  publish_change: tool({
+    kind: 'write',
+    traced: true,
+    description: 'Change what the public sees, at once: "publish" a draft, "update" a published item (any field, its slug included), or "unpublish" it back to a draft. Takes id and version from get_item, the action, and — except for unpublish — the fields to change. Nothing is ever deleted.',
+    input: z.object({
+      id: z.string().uuid().describe('The item\'s id from get_item.'),
+      version: z.string().describe('The version get_item returned.'),
+      action: z.enum(['publish', 'update', 'unpublish']),
+      ...changesShape,
+    }),
+    async run({ id, version, action, ...changes }, deps) {
+      const found = await itemToChange(id, version, deps);
+      if ('refusal' in found) return found.refusal;
+      const { row } = found;
+      const about = { type: row.content_type, slug: row.slug };
+      const needs = action === 'publish' ? 'draft' : 'published';
+      if (row.status !== needs) {
+        return { ok: false, reason: 'wrong_status', ...about, next: `"${action}" needs a ${needs} item and this one is ${row.status}. ${row.status === 'draft' ? 'Use "publish".' : 'Use "update" or "unpublish".'}` };
+      }
+      if (action === 'unpublish' && Object.values(changes).some((value) => value !== undefined)) {
+        return { ok: false, reason: 'invalid_input', ...about, next: '"unpublish" takes no fields. Unpublish first, then change the draft with save_draft.' };
+      }
+      const done = { publish: 'published', update: 'updated', unpublish: 'unpublished' }[action];
+      const result = await saveChanged(row, changes, action === 'unpublish' ? 'draft' : 'published', done, version, deps);
+      if (!result.ok) return result;
+
+      // The save is done whatever happens next: the refresh can only be asked for, not awaited.
+      let asked = true;
+      try {
+        deps.invalidate(CONTENT_TYPES[row.content_type].tag);
+      } catch {
+        asked = false;
+      }
+      return {
+        ...result,
+        ...(result.status === 'published' ? { public_url: publicUrl(deps.origin, row.content_type, String(result.slug)) } : {}),
+        refresh_requested: asked,
+        ...(asked ? {} : { message: 'Saved. The refresh of the public pages could not be requested: they may show the previous version for up to about an hour.' }),
+      };
+    },
+  }),
 };
 
 /** The tools a switch position offers, by name. */
@@ -116,8 +203,7 @@ export function toolsFor(mode: ConnectorMode): string[] {
   return Object.entries(TOOLS).filter(([, definition]) => mode === 'full' || definition.kind === 'read').map(([name]) => name);
 }
 
-/** One call. A refusal is a result the model can read and act on, never a thrown error. */
-export async function callTool(name: string, input: unknown, deps: ToolDeps): Promise<ToolResult> {
+async function dispatch(name: string, input: unknown, deps: ToolDeps): Promise<ToolResult> {
   if (deps.mode === 'off') return { ok: false, reason: 'connector_off', next: 'The connector is switched off. Only the site owner can switch it on.' };
   if (!toolsFor(deps.mode).includes(name)) return { ok: false, reason: 'not_available', next: `"${name}" is not available. Available: ${toolsFor(deps.mode).join(', ')}.` };
   const parsed = TOOLS[name].input.safeParse(input ?? {});
@@ -125,4 +211,28 @@ export async function callTool(name: string, input: unknown, deps: ToolDeps): Pr
     return { ok: false, reason: 'invalid_input', errors: Object.fromEntries(parsed.error.issues.map((issue) => [issue.path.join('.') || 'input', issue.message])), next: 'Correct the fields named in errors and call again.' };
   }
   return TOOLS[name].run(parsed.data, deps);
+}
+
+// A short string a caller sent or the database held, or nothing: never a body, never a token.
+const brief = (value: unknown) => (typeof value === 'string' && value.length <= 120 ? value : null);
+
+/** One call. A refusal is a result the model can read and act on, never a thrown error. */
+export async function callTool(name: string, input: unknown, deps: ToolDeps): Promise<ToolResult> {
+  if (!TOOLS[name]?.traced) return dispatch(name, input, deps);
+
+  // The one place a write call ends, accepted, refused or failed — and so the one place its line is written.
+  let result: ToolResult | undefined;
+  try {
+    result = await dispatch(name, input, deps);
+    return result;
+  } finally {
+    const sent = (input ?? {}) as Record<string, unknown>;
+    deps.log(JSON.stringify({
+      time: new Date().toISOString(),
+      tool: name,
+      type: brief(result?.type ?? sent.type),
+      slug: brief(result?.slug ?? sent.slug),
+      result: !result ? 'error' : result.ok ? brief(result.result) : result.reason,
+    }));
+  }
 }

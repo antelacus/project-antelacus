@@ -194,6 +194,22 @@ export async function saveContent(client: ContentClient, type: ContentType, inpu
   return { ok: true, id: row.id, slug: row.slug, status: row.status, version: String(row.revision), tags };
 }
 
+// The raw row by id, whatever its type: a change addresses an item by id, since its slug may be what changes.
+export type AnyRow = RowOf<ContentType> & { content_type: ContentType };
+
+export async function getAdminRowById(client: ContentClient, id: string): Promise<AnyRow | null> {
+  const relations = Object.values(CONTENT_TYPES).map((entry) => entry.relations).filter(Boolean).join(',\n  ');
+  const { data, error } = await client
+    .from('content_items')
+    .select(`content_type,${SHARED_COLUMNS},\n  ${relations}`)
+    .eq('id', id)
+    .maybeSingle();
+
+  if (error) fail(`load admin row ${id}`, error);
+
+  return (data ?? null) as unknown as AnyRow | null;
+}
+
 // Every tag there is, for a writer who wants to reuse one rather than coin its near-duplicate.
 export async function listTags(client: ContentClient): Promise<{ slug: string; name: string }[]> {
   const { data, error } = await client.from('content_tags').select('slug, name').order('name', { ascending: true });
