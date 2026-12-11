@@ -53,7 +53,7 @@
   - `content-repo` 把保存函数的错误译成具名拒绝；`scripts/db-function-check.sh` 加 §5.3-d、-h、-i 与两个连接两种提交先后
   - 判据：§5.3-g、DESIGN §7 调用方向；后台既有验收与 UI 闸门保持通过
 - **批次 2 · 只读连接器** —— status: todo
-  - 先在本地栈补测 DQ-10（探针脚本改成 `tests/ui/connector-harness.mjs` 的底子，不再单独存在）
+  - 探针脚本改成 `tests/ui/connector-harness.mjs` 的底子，不再单独存在（DQ-10 已测，结论在 DESIGN §8.3）
   - 令牌校验器；发放口按凭证种类分两路；守卫测试改写并加行为测试；后台登录页拒绝非管理员
   - 迁移：`connector_state`、连接器账号的只读策略；`supabase/config.toml` 打开本地栈的 OAuth 服务器；种子里加连接器账号
   - 路由、资源元数据（`.well-known` 登记）、同意页；连接器地址配置项与预发布禁用；能力表与三个读取工具；预览参数
