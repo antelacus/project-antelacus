@@ -192,4 +192,4 @@
 - DQ-9 §8.3 带 ★ 的各条在生产项目上的复核（只读档下，真实令牌）。
 - DQ-11 同意页提交后跳到 Claude 的回调地址，在本站的内容安全策略下是否放行（UI 闸门里以假回调地址验证，生产上以真实客户端验证）。
 - DQ-12 控制台能否列出并删除客户端登记；Supabase 对动态注册是否限流。
-- DQ-13 MCP 授权规范里「令牌须为本服务签发」「不得把收到的令牌转交上游」两条的原文与适用范围；本设计以收到的令牌读 Supabase，属 Supabase 文档给出的用法，核对后把偏离写进 §9。
+- DQ-13 MCP 授权规范（2025 年 11 月修订版，Token Handling 与 Access Token Privilege Restriction 两节）原文已核：「MCP servers MUST validate that access tokens were issued specifically for them as the intended audience」「The MCP server MUST NOT pass through the token it received from the MCP client」，两条都无条件，也没有为「上游 API 与授权服务器是同一个系统」留例外；规范给的做法是服务端另以 OAuth 客户端身份向上游取令牌（措辞为 may）。本设计两处偏离：受众不看 `aud`（Supabase 签发的令牌不带连接器地址），靠「OAuth 服务器只此一用」的前提加客户端 ID 与授权方式；读库用的是收到的令牌本身。保留偏离还是改为核验后用服务端凭证读，待裁定；裁定后写进 §9。
