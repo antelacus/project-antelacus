@@ -11,6 +11,7 @@
 .githooks
 .claude
 .mcp.json
+.nvmrc
 .vercel
 .playwright-mcp
 .DS_Store

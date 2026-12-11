@@ -54,6 +54,8 @@ Each job reports to healthchecks.io after it succeeds (and to its `/fail` addres
 
 Setup, once: create three checks (keepalive: period 6 h, grace 1 h · backup: period 1 day, grace 3 h · site-check: period 10 min, grace 10 min) and put their ping URLs into `.env` as `HC_PING_KEEPALIVE`, `HC_PING_BACKUP`, `HC_PING_SITE`. Nothing runs on the VPS to watch the VPS.
 
+A fourth check watches the weekly `Drift` workflow (`.github/workflows/drift.yml`: a vulnerability scan of the image production runs, and Node's end of life): period 1 week, grace 1 day, its ping URL in the repository secret `HC_PING_DRIFT`. Without the secret the workflow still runs and fails loudly on a finding, but nothing notices when GitHub stops scheduling it — which it does to a public repository after 60 days without activity.
+
 ## Restore
 
 The dump holds the `public` schema whole — types, tables, the save function, data — so it restores into an empty database **without** applying the migrations first (applying them first puts foreign keys in place before the data and the restore fails on `content_item_tags`).
