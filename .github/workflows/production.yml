@@ -26,7 +26,7 @@ concurrency:
 jobs:
   promote:
     if: github.event_name == 'push'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -74,7 +74,7 @@ jobs:
   # Through Cloudflare and nginx, as a visitor arrives (REQ §5.5-b). HTML is never cached, so this reaches the new container.
   verify:
     needs: promote
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -84,7 +84,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24
+          node-version-file: .nvmrc
       - name: Production serves this build
         run: RELEASE_ENV=production EXPECTED_KEY=${{ needs.promote.outputs.key }} node --test tests/runtime/release.runtime.mjs
       - name: Runtime suite with the database
@@ -96,7 +96,7 @@ jobs:
   rollback:
     if: always() && ((github.event_name == 'push' && needs.promote.result == 'success' && needs.verify.result != 'success') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     needs: [promote, verify]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -110,7 +110,7 @@ jobs:
           ref: main
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24
+          node-version-file: .nvmrc
       - uses: ./.github/actions/vps
         with:
           host: ${{ secrets.DEPLOY_HOST }}
@@ -146,7 +146,7 @@ jobs:
   # After a verified release (REQ §5.5): each is its own job, and a failure here never rolls back.
   tag:
     needs: [promote, verify]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: write
@@ -166,7 +166,7 @@ jobs:
 
   purge:
     needs: [promote, verify]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -199,7 +199,7 @@ jobs:
 
   auth:
     needs: [promote, verify]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -218,7 +218,7 @@ jobs:
   # The VPS checkout holds the cron jobs' scripts (backup, keep-alive, site check); it follows main.
   checkout:
     needs: [promote, verify]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -243,7 +243,7 @@ jobs:
   timings:
     if: always()
     needs: [promote, verify, rollback, tag, purge, auth, checkout]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       actions: read
       contents: read
