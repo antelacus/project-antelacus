@@ -22,15 +22,14 @@ export function isSafeExternalUrl(value: string): boolean {
 }
 
 // An image the public pages can actually show: on this site, or in the Supabase storage of this project.
-// next/image only optimises the configured host and the Content-Security-Policy only admits it, so any
-// other origin would break the page that renders it.
+// next/image only optimises that origin and the Content-Security-Policy only admits it (next.config.ts
+// derives both from the same variable), so any other origin would break the page that renders it.
 export function isAllowedImageUrl(value: string): boolean {
   if (value.startsWith('/') && !value.startsWith('//')) return true;
   const supabase = process.env.NEXT_PUBLIC_SUPABASE_URL;
   if (!supabase) return false;
   try {
-    const url = new URL(value);
-    return url.protocol === 'https:' && url.hostname === new URL(supabase).hostname;
+    return new URL(value).origin === new URL(supabase).origin;
   } catch {
     return false;
   }

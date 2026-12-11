@@ -67,6 +67,17 @@ test('acceptance mcp-publishing §5.3-a a new draft is invisible to the public a
 // §8.5). The pause is not a retry: after it, the one next visit must already be the new page.
 const landed = () => new Promise((resolve) => setTimeout(resolve, 500));
 
+/** One visit that must show `pattern`. When it does not, a second look later only words the failure: stale, or absent. */
+async function shows(path, pattern, what) {
+  const { BASE } = await h();
+  const visit = async () => { const res = await fetch(BASE + path); return { text: await res.text(), cache: res.headers.get('x-nextjs-cache'), status: res.status }; };
+  const first = await visit();
+  if (pattern.test(first.text)) return;
+  await new Promise((resolve) => setTimeout(resolve, 5000));
+  const later = await visit();
+  assert.fail(`${what}: ${path} answered ${first.status} (cache ${first.cache}) without it; five seconds later ${pattern.test(later.text) ? 'it was there: the page was stale' : `still absent (cache ${later.cache}): not a matter of time`}`);
+}
+
 test('acceptance mcp-publishing §5.4-a/-b each type: draft → publish → retitle → unpublish → publish again keeps the first publication time', async () => {
   const { anonymousHtml } = await h();
   const { connect, SECTION } = await c();
@@ -82,12 +93,14 @@ test('acceptance mcp-publishing §5.4-a/-b each type: draft → publish → reti
     const slug = `flow-${type}-${Date.now()}`;
     const list = `/en/${SECTION[type]}`;
     await anonymousHtml(list); // warm the caches, so the next visit proves the invalidation
-    let { id, version } = await mcp.call('save_draft', { type, slug, locale: 'en', title: `First ${slug}`, body: 'text' });
+    const saved = await mcp.call('save_draft', { type, slug, locale: 'en', title: `First ${slug}`, body: 'text' });
+    assert.ok(saved.ok, `${type}: ${JSON.stringify(saved)}`);
+    let { id, version } = saved;
     ({ version } = await change({ id, version, action: 'publish' }));
-    assert.match(await anonymousHtml(list), new RegExp(`First ${slug}`), `${type}: published but not listed`);
+    await shows(list, new RegExp(`First ${slug}`), `${type}: published but not listed`);
     const firstPublished = (await mcp.call('get_item', { type, slug })).item.published_at;
     ({ version } = await change({ id, version, action: 'update', title: `Second ${slug}` }));
-    assert.match(await anonymousHtml(`${list}/${slug}`), new RegExp(`Second ${slug}`), `${type}: the new title is not on the next visit`);
+    await shows(`${list}/${slug}`, new RegExp(`Second ${slug}`), `${type}: the new title is not on the next visit`);
     ({ version } = await change({ id, version, action: 'unpublish' }));
     assert.doesNotMatch(await anonymousHtml(list), new RegExp(slug), `${type}: unpublished but still listed`);
     assert.equal((await fetch(`${mcp.base}${list}/${slug}`)).status, 404);
@@ -114,8 +127,10 @@ test('acceptance mcp-publishing §5.5-c/-d/-f three images uploaded at 375px bec
   const blocks = await mcp.content('list_uploads', { type: 'gallery', slug });
   assert.deepEqual(blocks.map((block) => block.type), ['text', 'image', 'image', 'image']);
   assert.ok(blocks.slice(1).every((block) => block.mimeType === 'image/jpeg' && block.data.length > 100), 'a thumbnail is empty');
-  const album = [images[2], images[0], images[1]].map((image, i) => ({ public_url: image.url, storage_path: image.path, alt_text: `alt ${i}`, sort_order: i }));
-  const { id, version } = await mcp.call('save_draft', { type: 'gallery', slug, locale: 'en', title: slug, body: `![in body](${images[0].url})`, cover: images[2].url, images: album });
+  const album = [images[2], images[0], images[1]].map((image, i) => ({ public_url: image.url, storage_path: image.path, alt_text: `alt ${i}` }));
+  const saved = await mcp.call('save_draft', { type: 'gallery', slug, locale: 'en', title: slug, body: `![in body](${images[0].url})`, cover: images[2].url, images: album });
+  assert.ok(saved.ok, JSON.stringify(saved));
+  const { id, version } = saved;
   assert.equal((await mcp.call('publish_change', { id, version, action: 'publish' })).refresh_requested, true);
   await landed();
   const html = await anonymousHtml(`/en/gallery/${slug}`);

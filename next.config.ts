@@ -2,7 +2,8 @@ import type { NextConfig } from "next";
 import createNextIntlPlugin from 'next-intl/plugin';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const supabaseHost = supabaseUrl ? new URL(supabaseUrl).hostname : null;
+// The storage's origin as configured, scheme included: isAllowedImageUrl admits exactly this origin.
+const supabase = supabaseUrl ? new URL(supabaseUrl) : null;
 
 // Same-origin plus inline (DESIGN §8): Next hands the browser its data in inline scripts, and a nonce per
 // request would make every page dynamic. External scripts, exfiltration targets and framing are still shut.
@@ -10,7 +11,7 @@ const contentSecurityPolicy = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
-  `img-src 'self' data: blob:${supabaseHost ? ` https://${supabaseHost}` : ''}`,
+  `img-src 'self' data: blob:${supabase ? ` ${supabase.origin}` : ''}`,
   "font-src 'self' data:",
   "connect-src 'self'",
   "frame-ancestors 'self'",
@@ -45,11 +46,11 @@ const nextConfig: NextConfig = {
     // Add blur placeholder support
     dangerouslyAllowSVG: true,
     contentSecurityPolicy: "default-src 'self'; script-src 'none'; sandbox;",
-    remotePatterns: supabaseHost
+    remotePatterns: supabase
       ? [
           {
-            protocol: 'https',
-            hostname: supabaseHost,
+            protocol: supabase.protocol === 'http:' ? 'http' : 'https',
+            hostname: supabase.hostname,
           },
         ]
       : [],

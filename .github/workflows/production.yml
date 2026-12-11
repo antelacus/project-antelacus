@@ -88,7 +88,8 @@ jobs:
       - name: Production serves this build
         run: RELEASE_ENV=production EXPECTED_KEY=${{ needs.promote.outputs.key }} node --test tests/runtime/release.runtime.mjs
       - name: Runtime suite with the database
-        run: RUNTIME_DB=1 node --test tests/runtime/acceptance.runtime.mjs
+        # Production is where the connector lives: its address must answer, which needs CONNECTOR_URL in the VPS .env.
+        run: RUNTIME_DB=1 RUNTIME_CONNECTOR=1 node --test tests/runtime/acceptance.runtime.mjs
 
   # A verification that did not succeed — failed or cancelled — rolls back, checks the rolled-back site answers, and leaves
   # the run red (REQ §5.6). By hand (workflow_dispatch, from main only) it rolls back to the previous kept image or

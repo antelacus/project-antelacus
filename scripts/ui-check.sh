@@ -123,7 +123,7 @@ npm run build
 step "starting the app on $BASE_URL"
 # The connector exists on the writable server only, as on production; the read-only one stands in for staging.
 export CONNECTOR_URL="$BASE_URL/api/mcp"
-node_modules/.bin/next start -H localhost -p "$PORT" >"$DIST_DIR/server.log" 2>&1 &
+NEXT_PRIVATE_DEBUG_CACHE=1 node_modules/.bin/next start -H localhost -p "$PORT" >"$DIST_DIR/server.log" 2>&1 & # TEMP: diagnosing the publish flow
 app_pid=$!
 if ! curl --silent --fail --output /dev/null --retry 60 --retry-connrefused --retry-delay 1 --max-time 10 "$BASE_URL/og.png"; then
   echo "ui-check: the app did not come up" >&2; tail -40 "$DIST_DIR/server.log" >&2; exit 1
@@ -152,6 +152,8 @@ BASE_URL="$BASE_URL" UI_ADMIN_EMAIL="$ADMIN_EMAIL" UI_ADMIN_PASSWORD="$ADMIN_PAS
   UI_SUPABASE_URL="$API_URL" UI_SUPABASE_PUBLISHABLE_KEY="$PUBLISHABLE_KEY" UI_SHARD="$SHARD" \
   UI_CONNECTOR_EMAIL="$CONNECTOR_EMAIL" UI_CONNECTOR_PASSWORD="$CONNECTOR_PASSWORD" UI_SUPABASE_SECRET_KEY="$SECRET_KEY" \
   node --test --test-isolation=none --test-concurrency=1 --test-force-exit $ui_files || status=$?
+# A failure whose cause is on the server is unreadable without its log; the checks print only what they saw.
+if (( status )); then step "the server's log (last 60 lines)"; grep -nE 'revalidateTag|pending revalidates|\[connector\]|rror|flow-post' "$DIST_DIR/server.log" | cut -c1-400 | tail -120 >&2 || true; fi # TEMP: filtered
 # Once per push: on the admin machine, or here when this run is the whole gate.
 if [[ -z "$SHARD" || "$SHARD" == admin ]]; then
   step "runtime suite with the database"
