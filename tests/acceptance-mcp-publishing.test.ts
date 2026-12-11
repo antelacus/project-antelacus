@@ -53,7 +53,7 @@ const account = (role: string | null) => async () => ({ id: 'u1', app_metadata: 
 
 // ---------- §5.1 connecting and authorising ----------
 
-test('acceptance §5.1-b a token of any account but the connector account is refused, the admin included', { todo: 'Batch 2' }, async () => {
+test('acceptance §5.1-b a token of any account but the connector account is refused, the admin included', async () => {
   const { verifyConnectorToken } = await load('../src/lib/server/connector/verify.js');
   for (const role of ['admin', null]) {
     const verdict = await verifyConnectorToken(jwt(OAUTH), { getUser: account(role) });
@@ -64,7 +64,7 @@ test('acceptance §5.1-b a token of any account but the connector account is ref
   assert.equal((await verifyConnectorToken(jwt(OAUTH), { getUser: async () => { throw new Error('timeout'); } })).ok, false, 'Auth unreachable');
 });
 
-test('acceptance §5.1-c once the role is removed the same token is refused on its next call', { todo: 'Batch 2' }, async () => {
+test('acceptance §5.1-c once the role is removed the same token is refused on its next call', async () => {
   const { verifyConnectorToken } = await load('../src/lib/server/connector/verify.js');
   // The token still carries the old role; only the account record Auth returns now counts.
   const token = jwt({ ...OAUTH, app_metadata: { role: 'connector' } });
@@ -86,10 +86,14 @@ test('acceptance §5.1-d without a configured connector address the route does n
   assert.deepEqual(stagingEnvProblems('CONNECTOR_URL=https://staging.example.test/api/mcp\n'), ['CONNECTOR_URL']);
 });
 
-test('acceptance §5.1-i a token from signing in with the connector account\'s password is refused', { todo: 'Batch 2' }, async () => {
+test('acceptance §5.1-i a token from signing in with the connector account\'s password is refused', async () => {
   const { verifyConnectorToken } = await load('../src/lib/server/connector/verify.js');
   const passwordLogin = jwt({ amr: [{ method: 'password' }], app_metadata: { role: 'connector' } });
   assert.equal((await verifyConnectorToken(passwordLogin, { getUser: account('connector') })).ok, false);
+  // A forged token can claim to be an authorization; it is Auth that does not know it.
+  let asked = 0;
+  assert.equal((await verifyConnectorToken('not-a-token', { getUser: async () => { asked += 1; return null; } })).ok, false);
+  assert.equal(asked, 0, 'a token that could never pass was sent to Auth');
 });
 
 // ---------- §5.2 reading ----------
