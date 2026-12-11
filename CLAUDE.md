@@ -30,6 +30,8 @@ What differs between the four content types (cache tag, section, relation, mappe
 
 Writes go through `/admin/content/<type>/<slug>` → `src/app/admin/(protected)/content/actions.ts` → `save_content_item`, a database function (in `supabase/migrations/`) that writes the row and its relations in one transaction; `scripts/db-function-check.sh` exercises it on a throwaway Postgres. After a save the action invalidates the type's tag; every page showing that content reads it through the tag, so nothing is revalidated by path. Images upload through `POST /api/admin/upload` into the `media` bucket.
 
+A second door writes the same way: the connector, `src/app/api/mcp/route.ts` (an MCP server for Claude; tools in `src/lib/server/connector/`). Both doors hand a whole item to `src/lib/server/publishing.ts`, the one place content is validated and saved, and each invalidates the tag itself. The connector exists only where `CONNECTOR_URL` is set, is governed by the one row of `connector_state` (off / read / full), and is operated from `docs/DEPLOYMENT.md`.
+
 The about page is not content: one row per language in `site_pages`, read through `src/lib/pages.ts` (tag `pages`; the language fallback is `src/lib/page-locale.ts`) and edited, text only, at `/admin/pages/about`.
 
 Bodies are Markdown, never executed: raw HTML and JSX render as text, links are http(s)/mailto only.
@@ -54,7 +56,7 @@ The framework constraints behind these rules, each with the measurement that est
 
 ### Authentication
 
-Supabase Auth, cookie sessions (`@supabase/ssr`); an admin is a user whose `app_metadata.role` is `admin` (how to set it: `docs/DEPLOYMENT.md`). The admin reads through its own session and RLS (`getAdminReadClient`); the service-role client bypasses RLS, is for writes only, and is handed out only by `getAdminServiceRoleClient` in `src/lib/server/admin-auth.ts` (a test enforces it). Without the key (staging) a save answers read-only. A check in a layout does not protect a page — Next renders them in parallel.
+Supabase Auth, cookie sessions (`@supabase/ssr`); an admin is a user whose `app_metadata.role` is `admin` (how to set it: `docs/DEPLOYMENT.md`). The admin reads through its own session and RLS (`getAdminReadClient`); the service-role client bypasses RLS, is for writes only, and is handed out only by `getAdminServiceRoleClient` in `src/lib/server/admin-auth.ts` (a test enforces it). It takes a credential of a named kind — the admin's session, or the connector account's token (a user whose role is `connector`, never the admin) — and the two never stand in for each other. Without the key (staging) a save answers read-only. A check in a layout does not protect a page — Next renders them in parallel.
 
 ### Styling
 

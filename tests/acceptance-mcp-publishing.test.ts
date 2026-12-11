@@ -309,7 +309,7 @@ test('acceptance §5.6-c / §6-a an accepted and a refused write each leave one 
   assert.deepEqual(w.lines.map((line) => JSON.parse(line).result), ['saved', 'version_conflict']);
 });
 
-test('acceptance §5.6-d the runbook covers adding the connector, stopping one client, the switch, a leak and the ask-every-time setting', { todo: 'Batch 5' }, () => {
+test('acceptance §5.6-d the runbook covers adding the connector, stopping one client, the switch, a leak and the ask-every-time setting', () => {
   const runbook = read('docs/DEPLOYMENT.md');
   const section = runbook.slice(runbook.search(/^#+ .*connector/im));
   for (const topic of [/add(ing)? the connector/i, /stop(ping)? one client/i, /off[\s\S]*read-only[\s\S]*full/i, /leak/i, /ask every time|always ask/i, /only[\s\S]*password[\s\S]*just started/i]) {

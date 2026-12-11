@@ -66,6 +66,19 @@ The dump holds the `public` schema whole — types, tables, the save function, d
 
 A drill on the VPS itself, no data leaving it: start `docker run -d --name restore-drill -e POSTGRES_PASSWORD=drill -e POSTGRES_DB=app postgres:17`, create the three roles, restore with `docker exec -i restore-drill pg_restore --no-owner --no-privileges -U postgres -d app < dump`, run the checks of step 3, `docker rm -f restore-drill`.
 
+## The connector (Claude reads and writes the site)
+
+`https://www.antelacus.com/api/mcp`, an MCP server inside the app. It exists only where `CONNECTOR_URL` is set — production's `.env`, set to exactly that address; staging's deploy check refuses the variable. Clients are authorised by Supabase Auth's OAuth server; the approval is given on the site's own page, `/admin/oauth/consent`, with the **connector account**: a Supabase user whose `app_metadata.role` is `connector`, never the admin. Its password is kept by the owner alone — not in `.env`, not in the repository.
+
+Once, in the Supabase dashboard: switch the OAuth server on with the authorization path `/admin/oauth/consent` and dynamic client registration allowed; the Site URL must be `https://www.antelacus.com`. Create the connector account under Authentication → Users, then give it its role in SQL: `update auth.users set raw_app_meta_data = raw_app_meta_data || '{"role":"connector"}' where email = '<email>';`.
+
+- **The switch** is the one row of `public.connector_state`, column `mode`: `off` refuses every call, `read` (read-only) offers the three read tools, `full` offers all seven. Change it in the Table Editor or with `update public.connector_state set mode = 'read';` — it counts on the next call, no release. A new setup stays on `read` until every client has connected and read a draft.
+- **Adding the connector** to a client: in Claude (web, desktop, mobile) add a custom connector with the address above and automatic registration; in Claude Code, `claude mcp add --transport http antelacus https://www.antelacus.com/api/mcp`, then authenticate from `/mcp`. The browser opens the consent page: enter the connector account's email and password and approve. Only ever type that password when you yourself have just started a connection — a consent page you did not ask for is someone else's client.
+- **Ask every time**: in each client set `publish_change` to ask for approval on every call (it is the only tool that changes what the public sees; `save_draft` cannot). A client that cannot ask every time does not get that tool enabled.
+- **Stopping one client**: delete its registration (the OAuth clients list in the dashboard, or `DELETE /auth/v1/admin/oauth/clients/<client id>` with the service-role key). Its token can no longer be renewed and dies within the hour. To stop it at once, use the switch.
+- **A leak** — a token, or the connector account's password, may be in other hands: set the switch to `off`; delete the connector account (Authentication → Users); create a new one, give it the role, approve each client again; set the switch back. Until the old account is deleted, and for up to an hour after, its token still reads drafts directly from Supabase — the switch only governs calls through the connector.
+- Every write call leaves one line in the container's log: `docker logs <container> 2>&1 | grep '\[connector\]'` — time, tool, type, slug, result.
+
 ## Things to re-check by hand
 
 - Supabase → Authentication → Sign In / Providers: **Allow new users to sign up** off, **Confirm email** on. With sign-ups open anyone could make an account; it would read only what is published, but it is a door that should be shut.
