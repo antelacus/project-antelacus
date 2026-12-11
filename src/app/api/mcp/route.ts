@@ -15,6 +15,7 @@ import { getAdminServiceRoleClient } from '@/lib/server/admin-auth';
 import { callTool, readMode, TOOLS, toolsFor, type ToolDeps } from '@/lib/server/connector';
 import { connectorUrl } from '@/lib/server/connector/config';
 import { askAuth, verifyConnectorToken } from '@/lib/server/connector/verify';
+import { mediaStorage } from '@/lib/server/media';
 import { createSupabaseTokenClient } from '@/lib/supabase/token';
 
 // The connector's address (mcp-publishing DESIGN §2): the protocol's shell and nothing else. In order —
@@ -31,8 +32,12 @@ function serverFor(deps: ToolDeps) {
     const { description, input, kind } = TOOLS[name];
     server.registerTool(name, { description, inputSchema: input, annotations: { readOnlyHint: kind === 'read' } }, async (args) => {
       // A refusal is a result too, so the model can read why and what to do next.
-      const result = await callTool(name, args, deps);
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], isError: !result.ok };
+      // Pictures travel as pictures, after the text that names them, not as text.
+      const { thumbnails = [], ...result } = (await callTool(name, args, deps)) as Awaited<ReturnType<typeof callTool>> & { thumbnails?: { mimeType: string; data: string }[] };
+      return {
+        content: [{ type: 'text' as const, text: JSON.stringify(result) }, ...thumbnails.map((picture) => ({ type: 'image' as const, ...picture }))],
+        isError: !result.ok,
+      };
     });
   }
   return server;
@@ -93,6 +98,7 @@ async function handle(request: Request): Promise<Response> {
     invalidate: (tag) => { revalidateTag(tag, { expire: 0 }); },
     log: (line) => console.log(`[connector] ${line}`),
     origin: address.origin,
+    storage: mediaStorage(readClient),
   };
   return handler.fetch(request, { authInfo: { ...auth, extra: { deps } } });
 }

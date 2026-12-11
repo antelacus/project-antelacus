@@ -26,10 +26,7 @@ export default async function AdminContentEditorPage({ params, searchParams }: P
 
   let value: EditorValue | null = null;
   if (slug !== 'new') {
-    // Signed out, the way back is this item — with its preview open when that is what was asked for (the
-    // address the connector hands out).
-    const here = `/admin/content/${type.data}/${encodeURIComponent(slug)}${query.preview === '1' ? '?preview=1' : ''}`;
-    const row = await getAdminRow(await getAdminReadClient(here), type.data, slug);
+    const row = await getAdminRow(await getAdminReadClient(`/admin/content/${type.data}`), type.data, slug);
     if (!row) notFound();
     value = {
       id: row.id,

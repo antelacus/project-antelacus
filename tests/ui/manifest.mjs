@@ -70,6 +70,7 @@ export const ADMIN_TEMPLATES = [
   { name: 'login', path: '/admin/login', anonymous: true, text: 'Sign in' },
   { name: 'consent', path: '/admin/oauth/consent?authorization_id=none', anonymous: true, text: 'Approve' },
   { name: 'overview', path: '/admin', text: 'published' },
+  { name: 'upload', path: `/admin/upload/post/${SEED.post}`, text: 'Upload images' },
   { name: 'list', path: '/admin/content/post', text: SEED.draftTitle },
   { name: 'editor', path: `/admin/content/post/${SEED.post}`, text: SEED.postTitle },
   // Every other content type and the about page (REQ release-pipeline §5.10-d).

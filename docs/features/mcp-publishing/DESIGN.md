@@ -27,7 +27,7 @@
 | 连接器路由 `src/app/api/mcp/route.ts` | 协议外壳：地址是否配置 → 令牌校验 → 开关 → 交给 SDK 的处理器 | IO |
 | 资源元数据 `src/app/.well-known/oauth-protected-resource/…` | 告诉客户端去哪里授权 | IO |
 | 同意页 `src/app/admin/oauth/consent/` | 连接器账号批准或拒绝一次授权 | IO |
-| 上传页 `src/app/admin/(protected)/upload/[type]/[slug]/` | 选图并交给现有的上传接口 | IO |
+| 上传页 `src/app/admin/upload/[type]/[slug]/` | 选图并交给现有的上传接口 | IO |
 | 后台表单动作（现有） | 把表单字段变成一份完整条目，交给发布核心，成功后让缓存失效，按结果跳转 | IO |
 
 依赖方向：两扇门 → 发布核心 → `content-repo` → 保存函数。发布核心不知道调用方是谁，也不取凭证：怎么从发放口取客户端由门给出。连接器工具不直接调用 `content-repo` 的保存。守住方向的检查见 §7。

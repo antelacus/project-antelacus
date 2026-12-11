@@ -85,13 +85,13 @@ test('acceptance mcp-publishing §5.4-a/-b each type: draft → publish → reti
   }
 });
 
-test('acceptance mcp-publishing §5.5-a signed out, the upload page sends to the login page and back to itself', { todo: 'Batch 4' }, async () => {
+test('acceptance mcp-publishing §5.5-a signed out, the upload page sends to the login page and back to itself', async () => {
   const { loginAs, ADMIN_ACCOUNT } = await c();
   const { page, close } = await loginAs(ADMIN_ACCOUNT, '/admin/upload/post/seed-upload');
   try { assert.match(new URL(page.url()).pathname, /^\/admin\/upload\/post\/seed-upload$/); } finally { await close(); }
 });
 
-test('acceptance mcp-publishing §5.5-c/-d/-f three images uploaded at 375px become a cover, a body image and an ordered album on the public pages', { todo: 'Batch 4' }, async () => {
+test('acceptance mcp-publishing §5.5-c/-d/-f three images uploaded at 375px become a cover, a body image and an ordered album on the public pages', async () => {
   const { anonymousHtml } = await h();
   const { connect, uploadImages } = await c();
   const mcp = await connect();
@@ -99,6 +99,10 @@ test('acceptance mcp-publishing §5.5-c/-d/-f three images uploaded at 375px bec
   await uploadImages({ type: 'gallery', slug, count: 3, viewport: { width: 375, height: 667 } });
   const { images } = await mcp.call('list_uploads', { type: 'gallery', slug });
   assert.equal(images.length, 3);
+  // §5.5-e: one picture per image reaches the client as a picture.
+  const blocks = await mcp.content('list_uploads', { type: 'gallery', slug });
+  assert.deepEqual(blocks.map((block) => block.type), ['text', 'image', 'image', 'image']);
+  assert.ok(blocks.slice(1).every((block) => block.mimeType === 'image/jpeg' && block.data.length > 100), 'a thumbnail is empty');
   const album = [images[2], images[0], images[1]].map((image, i) => ({ public_url: image.url, storage_path: image.path, alt_text: `alt ${i}`, sort_order: i }));
   const { id, version } = await mcp.call('save_draft', { type: 'gallery', slug, locale: 'en', title: slug, body: `![in body](${images[0].url})`, cover: images[2].url, images: album });
   await mcp.call('publish_change', { id, version, action: 'publish' });

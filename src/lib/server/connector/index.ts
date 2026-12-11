@@ -2,14 +2,17 @@ import 'server-only';
 
 import { z } from 'zod';
 
+import { isValidSlug } from '@/lib/content-slug';
 import { CONTENT_TYPES } from '@/lib/content-types';
 import { getAdminRow, getAdminRowById, listAdminSummaries, listTags, type AnyRow, type ContentClient } from '@/lib/server/content-repo';
 import { contentStatusSchema, contentTypeSchema, type ContentType } from '@/lib/server/database.types';
+import { UPLOADS_PAGE_SIZE, type MediaStorage } from '@/lib/server/media';
 import { publishContent, type PublishOutcome } from '@/lib/server/publishing';
 import { applyChanges, changesShape, draftOf, emptyFields, errorsByToolField, fieldsOf, previewUrl, publicUrl, type Changes, type ItemFields } from './item';
 import type { ConnectorMode } from './state';
 
 export { EDITABLE_FIELDS, FIELDS } from './item';
+export { UPLOADS_PAGE_SIZE };
 export { readMode, type ConnectorMode } from './state';
 
 // What Claude can do on this site, all of it: the tools below and nothing else. One table says what each
@@ -29,6 +32,8 @@ export type ToolDeps = {
   log: (line: string) => void;
   /** The site's public origin, for the addresses a result carries. */
   origin: string;
+  /** The bucket uploads land in, to read them back. */
+  storage: MediaStorage;
 };
 
 export type ToolResult = { ok: true; [key: string]: unknown } | { ok: false; reason: string; next?: string; [key: string]: unknown };
@@ -65,6 +70,8 @@ async function itemToChange(id: string, version: string, { readClient }: ToolDep
   }
   return { row };
 }
+
+const BAD_SLUG: ToolResult = { ok: false, reason: 'invalid', errors: { slug: 'lowercase letters, digits and hyphens only (max 80)' }, next: 'Decide a valid slug first: it names the folder the images go to.' };
 
 const metadataOf = (row: AnyRow) =>
   row.extra_metadata && typeof row.extra_metadata === 'object' && !Array.isArray(row.extra_metadata) ? (row.extra_metadata as Record<string, unknown>) : undefined;
@@ -192,6 +199,35 @@ export const TOOLS: Record<string, Tool> = {
         ...(result.status === 'published' ? { public_url: publicUrl(deps.origin, row.content_type, String(result.slug)) } : {}),
         refresh_requested: asked,
         ...(asked ? {} : { message: 'Saved. The refresh of the public pages could not be requested: they may show the previous version for up to about an hour.' }),
+      };
+    },
+  }),
+  get_upload_link: tool({
+    kind: 'write',
+    description: 'Get the address of the page where the site owner uploads images for an item. Decide the item\'s slug first — it names the folder; the item need not exist yet. Give the address to the owner: they open it signed in to the admin, choose the images, and say when they are done. Then call list_uploads. Uploading changes no item.',
+    input: z.object({ type: contentTypeSchema, slug: z.string() }),
+    async run({ type, slug }, { origin }) {
+      return isValidSlug(slug) ? { ok: true, url: `${origin}/admin/upload/${type}/${slug}` } : BAD_SLUG;
+    },
+  }),
+  list_uploads: tool({
+    kind: 'write',
+    description: 'List the images uploaded for an item, oldest first: each with its address (url), storage path, file name and upload time, followed by one small picture per image in the same order, to tell them apart. Use url as a cover or in the body (![alt](url)); a gallery image takes public_url = url and storage_path = path. When next_cursor is present there are more: call again with it.',
+    input: z.object({ type: contentTypeSchema, slug: z.string(), cursor: z.string().regex(/^\d{1,6}$/).optional() }),
+    async run({ type, slug, cursor }, { storage }) {
+      if (!isValidSlug(slug)) return BAD_SLUG;
+      const folder = `${type}/${slug}`;
+      const offset = Number(cursor ?? 0);
+      // One more than a page holds, to know whether there is a next page.
+      const found = await storage.list(folder, { limit: UPLOADS_PAGE_SIZE + 1, offset });
+      const page = found.slice(0, UPLOADS_PAGE_SIZE);
+      // A picture that cannot be made (a format the resizer does not read, a fetch that fails) costs that picture only.
+      const pictures = await Promise.all(page.map((entry) => storage.thumbnail(`${folder}/${entry.name}`).catch(() => null)));
+      return {
+        ok: true,
+        images: page.map((entry, index) => ({ url: storage.publicUrl(`${folder}/${entry.name}`), path: `${folder}/${entry.name}`, name: entry.name, uploaded_at: entry.created_at, thumbnail: pictures[index] !== null })),
+        thumbnails: pictures.filter((picture) => picture !== null),
+        ...(found.length > UPLOADS_PAGE_SIZE ? { next_cursor: String(offset + UPLOADS_PAGE_SIZE) } : {}),
       };
     },
   }),

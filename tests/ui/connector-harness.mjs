@@ -90,6 +90,27 @@ export async function loginAs(account, path) {
   return { page, close: () => context.close() };
 }
 
+// The smallest PNG there is: stored as it is (media.ts re-encodes photos only), and enough for a thumbnail.
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+
+/** Signs in as the admin on the upload page of `type`/`slug`, at `viewport`, and uploads `count` images in one choice. */
+export async function uploadImages({ type, slug, count, viewport }) {
+  const context = await (await browserFor('chromium')).newContext({ ...CONTEXTS.desktop.options, baseURL: BASE, viewport });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(30_000);
+    await page.goto(`/admin/upload/${type}/${slug}`);
+    await signIn(page, ADMIN_ACCOUNT);
+    assert.equal(new URL(page.url()).pathname, `/admin/upload/${type}/${slug}`, 'signing in did not lead back to the upload page');
+    await page.setInputFiles('input[type=file]', Array.from({ length: count }, (_, index) => ({ name: `shot-${index}.png`, mimeType: 'image/png', buffer: PNG })));
+    await page.waitForFunction((wanted) => document.querySelectorAll('[data-upload-state="done"], [data-upload-state="failed"]').length === wanted, count);
+    assert.deepEqual(await page.locator('[data-upload-state="failed"]').allTextContents(), [], 'an upload failed');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false, `the upload page scrolls sideways at ${viewport.width}px`);
+  } finally {
+    await context.close();
+  }
+}
+
 // The email of whoever the browser's session cookie belongs to, or null (@supabase/ssr's cookie format).
 async function sessionEmail(context) {
   const parts = (await context.cookies(BASE)).filter((cookie) => /-auth-token(\.\d+)?$/.test(cookie.name)).sort((a, b) => a.name.localeCompare(b.name));
@@ -194,11 +215,15 @@ export async function connect({ mode = 'full' } = {}) {
     async tools() {
       return (await reply(await post(access, rpc('tools/list')))).result.tools.map((tool) => tool.name);
     },
-    /** One tool call; the tool's own result, refusals included. */
-    async call(name, args = {}) {
+    /** One tool call, as the protocol carries it: the text block, then any pictures. */
+    async content(name, args = {}) {
       const { result, error } = await reply(await post(access, rpc('tools/call', { name, arguments: args })));
       assert.ok(result, `${name}: ${error?.message}`);
-      return JSON.parse(result.content[0].text);
+      return result.content;
+    },
+    /** One tool call; the tool's own result, refusals included. */
+    async call(name, args = {}) {
+      return JSON.parse((await this.content(name, args))[0].text);
     },
   };
 }

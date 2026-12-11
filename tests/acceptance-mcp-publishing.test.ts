@@ -212,7 +212,7 @@ test('acceptance §5.3-i a connector save asks the database to keep existing tag
 
 // ---------- §5.4 publish-level operations ----------
 
-test('acceptance §5.4-c the tool list is the agreed seven and nothing deletes', { todo: 'Batch 4' }, async () => {
+test('acceptance §5.4-c the tool list is the agreed seven and nothing deletes', async () => {
   const { toolsFor } = await connector();
   assert.deepEqual(toolsFor('full').sort(), ['get_item', 'get_upload_link', 'list_items', 'list_tags', 'list_uploads', 'publish_change', 'save_draft']);
   assert.deepEqual(toolsFor('full').filter((name: string) => /delete|remove|destroy/.test(name)), []);
@@ -248,7 +248,7 @@ const storageOf = (count: number) => ({
   publicUrl: (path: string) => `https://project.supabase.co/storage/v1/object/public/media/${path}`,
 });
 
-test('acceptance §5.5-b/-e an uploaded image is read back with its address and a thumbnail, and no item is written', { todo: 'Batch 4' }, async () => {
+test('acceptance §5.5-b/-e an uploaded image is read back with its address and a thumbnail, and no item is written', async () => {
   const { callTool } = await connector();
   const w = world([item()], { storage: storageOf(1) });
   const result = await callTool('list_uploads', { type: 'post', slug: 'hello' }, w.deps);
@@ -260,7 +260,7 @@ test('acceptance §5.5-b/-e an uploaded image is read back with its address and 
   assert.equal((await callTool('get_upload_link', { type: 'post', slug: 'Not A Slug' }, w.deps)).ok, false);
 });
 
-test('acceptance §5.5-g one image more than a page holds is still reached by following the cursor', { todo: 'Batch 4' }, async () => {
+test('acceptance §5.5-g one image more than a page holds is still reached by following the cursor', async () => {
   const { callTool, UPLOADS_PAGE_SIZE } = await connector();
   const w = world([], { storage: storageOf(UPLOADS_PAGE_SIZE + 1) });
   const first = await callTool('list_uploads', { type: 'post', slug: 'hello' }, w.deps);
