@@ -98,7 +98,7 @@ test('acceptance §5.1-i a token from signing in with the connector account\'s p
 
 // ---------- §5.2 reading ----------
 
-test('acceptance §5.2-a the list holds drafts and published items with their status, and filters by type and status', { todo: 'Batch 2' }, async () => {
+test('acceptance §5.2-a the list holds drafts and published items with their status, and filters by type and status', async () => {
   const { callTool } = await connector();
   const { deps } = world([item(), item({ id: 'i2', slug: 'live', status: 'published' }), item({ id: 'i3', slug: 'thought', content_type: 'note' })]);
   const slugs = async (input: Row) => (await callTool('list_items', input, deps)).items.map((entry: Row) => `${entry.type}/${entry.slug}:${entry.status}`).sort();
@@ -107,21 +107,23 @@ test('acceptance §5.2-a the list holds drafts and published items with their st
   assert.deepEqual(await slugs({ status: 'published' }), ['post/live:published']);
 });
 
-test('acceptance §5.2-b one item comes back with every field the editor edits, its version and a preview address', { todo: 'Batch 2' }, async () => {
-  const { callTool, EDITABLE_FIELDS } = await connector();
+test('acceptance §5.2-b one item comes back with every field the editor edits, its version and a preview address', async () => {
+  const { callTool, EDITABLE_FIELDS, FIELDS } = await connector();
   const { deps } = world([item({ status: 'published' })]);
   const result = await callTool('get_item', { type: 'post', slug: 'hello' }, deps);
-  // The editor's field names are the names in the form's FormData reads.
-  const formFields = [...read('src/app/admin/(protected)/content/actions.ts').matchAll(/formData\.get(?:All)?\('([^']+)'\)/g)].map((m) => m[1]).filter((name) => !['id', 'type', 'intent'].includes(name));
-  assert.ok(formFields.length >= 8, `found ${formFields.length} form fields — the scan looks broken`);
-  assert.deepEqual([...EDITABLE_FIELDS].sort(), [...new Set(formFields)].sort());
+  // What the editor edits is what its action hands the publishing core, less what no writer chooses.
+  const action = read('src/app/admin/(protected)/content/actions.ts');
+  const handed = action.slice(action.indexOf('await publishContent('), action.indexOf('} catch', action.indexOf('await publishContent(')));
+  const formFields = [...handed.matchAll(/^ {6}(\w+)[:,]/gm)].map((m) => m[1]).filter((name) => !['type', 'id', 'status', 'metadata'].includes(name));
+  assert.ok(formFields.length >= 10, `found ${formFields.length} form fields — the scan looks broken`);
+  assert.deepEqual(Object.values(FIELDS).sort(), formFields.sort());
   for (const field of EDITABLE_FIELDS) assert.ok(field in result.item, `get_item is missing ${field}`);
   assert.equal(result.version, '3');
   assert.match(result.preview_url, /^https:\/\/www\.example\.test\/admin\/content\/post\/hello\?.*preview/);
   assert.match(result.public_url, /\/posts\/hello$/);
 });
 
-test('acceptance §5.2-c reading an item that does not exist says so', { todo: 'Batch 2' }, async () => {
+test('acceptance §5.2-c reading an item that does not exist says so', async () => {
   const { callTool } = await connector();
   const result = await callTool('get_item', { type: 'post', slug: 'nope' }, world([]).deps);
   assert.deepEqual([result.ok, result.reason], [false, 'not_found']);
@@ -267,7 +269,7 @@ test('acceptance §5.5-g one image more than a page holds is still reached by fo
 
 // ---------- §5.6 switch and trace ----------
 
-test('acceptance §5.6-a switched off, every call is refused; an unreadable switch counts as off', { todo: 'Batch 2' }, async () => {
+test('acceptance §5.6-a switched off, every call is refused; an unreadable switch counts as off', async () => {
   const { callTool, toolsFor, readMode } = await connector();
   assert.deepEqual(toolsFor('off'), []);
   const result = await callTool('list_items', {}, world([item()], { mode: 'off' }).deps);

@@ -154,4 +154,19 @@ check "§5.8-a a non-admin does not" "0" "$(as_user "$member_claims" "select cou
 check "§5.8-a anon reads no draft" "0" "$(psql -c "set role anon; $drafts" | tail -1)"
 check "§5.8-a the admin still cannot write" "1" "$( psql -c "set role authenticated; set request.jwt.claims = '$admin_claims'; update public.content_items set title='x';" >/dev/null 2>&1 && echo 0 || echo 1 )"
 check "§5.8-a nor call the save function" "1" "$( psql -c "set role authenticated; set request.jwt.claims = '$admin_claims'; select public.save_content_item('{}'::jsonb);" >/dev/null 2>&1 && echo 0 || echo 1 )"
+# mcp-publishing REQ §5.1, §5.6, §6: what the connector account's own token reads, and the switch.
+connector_claims='{"role":"authenticated","app_metadata":{"role":"connector"}}'
+check "the connector account reads every draft" "$(psql -c "$drafts")" "$(as_user "$connector_claims" "$drafts")"
+check "and the relations of a draft" "true" "$(as_user "$connector_claims" "select (count(*) > 0)::text from public.content_item_tags it join public.content_items i on i.id = it.content_item_id where i.status = 'draft'")"
+check "but no draft version of a page" "0" "$(as_user "$connector_claims" "select count(*) from public.site_pages where slug='rls' and status='draft'")"
+check "it cannot write an item" "1" "$( psql -c "set role authenticated; set request.jwt.claims = '$connector_claims'; update public.content_items set title='x';" >/dev/null 2>&1 && echo 0 || echo 1 )"
+check "nor call the save function" "1" "$( psql -c "set role authenticated; set request.jwt.claims = '$connector_claims'; select public.save_content_item('{}'::jsonb);" >/dev/null 2>&1 && echo 0 || echo 1 )"
+check "the switch starts off, in one row" "1:off" "$(psql -c "select count(*)||':'||max(mode) from public.connector_state")"
+check "anon reads the switch" "off" "$(psql -c "set role anon; select mode from public.connector_state;" | tail -1)"
+check "there cannot be a second row" "1" "$( psql -c "insert into public.connector_state (id, mode) values (false, 'full');" >/dev/null 2>&1 && echo 0 || echo 1 )"
+check "nor a position that does not exist" "1" "$( psql -c "update public.connector_state set mode = 'everything';" >/dev/null 2>&1 && echo 0 || echo 1 )"
+psql -c "set role authenticated; set request.jwt.claims = '$connector_claims'; update public.connector_state set mode = 'full';" >/dev/null 2>&1 || true
+check "the connector account cannot move the switch" "off" "$(psql -c "select mode from public.connector_state")"
+psql -c "set role service_role; update public.connector_state set mode = 'read';" >/dev/null
+check "the service role can" "read" "$(psql -c "select mode from public.connector_state")"
 echo "all checks passed"

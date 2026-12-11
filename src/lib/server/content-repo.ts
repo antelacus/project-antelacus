@@ -20,6 +20,7 @@ const SHARED_COLUMNS = `
   published_at,
   created_at,
   updated_at,
+  revision,
   locale,
   cover_image_url,
   seo_title,
@@ -191,6 +192,13 @@ export async function saveContent(client: ContentClient, type: ContentType, inpu
 
   const row = data as unknown as { id: string; slug: string; status: ContentStatus; revision: number | string };
   return { ok: true, id: row.id, slug: row.slug, status: row.status, version: String(row.revision), tags };
+}
+
+// Every tag there is, for a writer who wants to reuse one rather than coin its near-duplicate.
+export async function listTags(client: ContentClient): Promise<{ slug: string; name: string }[]> {
+  const { data, error } = await client.from('content_tags').select('slug, name').order('name', { ascending: true });
+  if (error) fail('list tags', error);
+  return (data ?? []) as { slug: string; name: string }[];
 }
 
 // The raw row (with its relation) for the editor, which needs ids and storage paths the mappers drop.
