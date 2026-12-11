@@ -100,7 +100,11 @@ async function handle(request: Request): Promise<Response> {
     origin: address.origin,
     storage: mediaStorage(readClient),
   };
-  return handler.fetch(request, { authInfo: { ...auth, extra: { deps } } });
+  // The SDK answers with a stream and runs the tool while the stream is read. Next gathers the cache
+  // invalidations of a request when its handler returns and applies them before the response ends, so one
+  // asked for after that is dropped in silence: the answer is read to its end here, before it is returned.
+  const answer = await handler.fetch(request, { authInfo: { ...auth, extra: { deps } } });
+  return new Response(answer.body ? await answer.arrayBuffer() : null, { status: answer.status, headers: answer.headers });
 }
 
 // GET and DELETE are the protocol's session operations; the SDK answers them 405 here, after the same checks.

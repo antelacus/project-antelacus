@@ -117,6 +117,16 @@ test('the connector\'s address', async (t) => {
     assert.ok(dataRequests.length > 0 && dataRequests.every((entry) => entry.authorization === CONNECTOR));
   });
 
+  // Next gathers the cache invalidations a handler asked for at the moment it returns; one asked for
+  // while a streamed body is being read is dropped without a word, and the public pages stay stale.
+  await t.test('the tool has run to its end by the time the handler returns', async () => {
+    mode = [{ mode: 'read' }];
+    dataRequests = [];
+    const answered = await POST(request(CONNECTOR, rpc('tools/call', { name: 'list_tags', arguments: {} })));
+    assert.ok(dataRequests.some((r) => r.path === '/rest/v1/content_tags'), 'the handler returned before the tool had run');
+    assert.match((await reply(answered)).result?.content?.[0]?.text ?? '', /lakes/);
+  });
+
   await t.test('a write tool is not there to call while the switch stands at read', async () => {
     const res = await reply(await POST(request(CONNECTOR, rpc('tools/call', { name: 'save_draft', arguments: {} }))));
     assert.ok(res.error || res.result?.isError, 'save_draft was callable');

@@ -63,10 +63,6 @@ test('acceptance mcp-publishing §5.3-a a new draft is invisible to the public a
   assert.equal((await mcp.call('get_item', { type: 'post', slug })).item.title, 'Draft');
 });
 
-// A route handler's request to rebuild pages lands in the cache just after its response is sent (DESIGN
-// §8.5). The pause is not a retry: after it, the one next visit must already be the new page.
-const landed = () => new Promise((resolve) => setTimeout(resolve, 500));
-
 /** One visit that must show `pattern`. When it does not, a second look later only words the failure: stale, or absent. */
 async function shows(path, pattern, what) {
   const { BASE } = await h();
@@ -86,7 +82,6 @@ test('acceptance mcp-publishing §5.4-a/-b each type: draft → publish → reti
   const change = async (input) => {
     const result = await mcp.call('publish_change', input);
     assert.deepEqual([result.ok, result.refresh_requested], [true, true], `${input.action}: ${JSON.stringify(result)}`);
-    await landed();
     return result;
   };
   for (const type of ['post', 'note', 'gallery', 'project']) {
@@ -104,8 +99,9 @@ test('acceptance mcp-publishing §5.4-a/-b each type: draft → publish → reti
     ({ version } = await change({ id, version, action: 'unpublish' }));
     assert.doesNotMatch(await anonymousHtml(list), new RegExp(slug), `${type}: unpublished but still listed`);
     assert.equal((await fetch(`${mcp.base}${list}/${slug}`)).status, 404);
-    await change({ id, version, action: 'publish' });
+    ({ version } = await change({ id, version, action: 'publish' }));
     assert.equal((await mcp.call('get_item', { type, slug })).item.published_at, firstPublished, `${type}: the publication time moved`);
+    await change({ id, version, action: 'unpublish' }); // the site as it was found
   }
 });
 
@@ -130,11 +126,19 @@ test('acceptance mcp-publishing §5.5-c/-d/-f three images uploaded at 375px bec
   const album = [images[2], images[0], images[1]].map((image, i) => ({ public_url: image.url, storage_path: image.path, alt_text: `alt ${i}` }));
   const saved = await mcp.call('save_draft', { type: 'gallery', slug, locale: 'en', title: slug, body: `![in body](${images[0].url})`, cover: images[2].url, images: album });
   assert.ok(saved.ok, JSON.stringify(saved));
-  const { id, version } = saved;
-  assert.equal((await mcp.call('publish_change', { id, version, action: 'publish' })).refresh_requested, true);
-  await landed();
+  const published = await mcp.call('publish_change', { id: saved.id, version: saved.version, action: 'publish' });
+  assert.equal(published.refresh_requested, true, JSON.stringify(published));
+  // What the page points at, not what a browser loads: the stack's storage is a private address over http,
+  // which next/image will not fetch. That the picture arrives is production's to show.
   const html = await anonymousHtml(`/en/gallery/${slug}`);
+  const picture = (alt) => new RegExp(`<img[^>]*alt="${alt}"[^>]*>`).exec(html)?.[0] ?? '';
+  const pointsAt = (tag, image) => tag.includes(encodeURIComponent(image.url)) || tag.includes(image.url);
+  album.forEach((image, i) => assert.ok(pointsAt(picture(`alt ${i}`), { url: image.public_url }), `album picture ${i} does not point at the image written there`));
   const position = (text) => html.indexOf(text);
-  assert.ok(position('alt 0') > -1 && position('alt 0') < position('alt 1') && position('alt 1') < position('alt 2'), 'the album is not in the order written');
-  assert.match(html, /in body/);
+  assert.ok(position('alt="alt 0"') > -1 && position('alt="alt 0"') < position('alt="alt 1"') && position('alt="alt 1"') < position('alt="alt 2"'), 'the album is not in the order written');
+  assert.ok(pointsAt(picture('in body'), images[0]), 'the body image does not point at the uploaded file');
+  const listed = await anonymousHtml('/en/gallery');
+  assert.ok(listed.includes(encodeURIComponent(images[2].url)) || listed.includes(images[2].url), 'the list does not show the chosen cover');
+  // Leave nothing published that a browser cannot load: the checks after this one look at every image.
+  assert.ok((await mcp.call('publish_change', { id: saved.id, version: published.version, action: 'unpublish' })).ok);
 });
