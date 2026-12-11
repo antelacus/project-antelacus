@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 // DESIGN mcp-publishing §7: the hand-out's two roads never cross. The token road is exercised whole, against
-// an Auth server that answers as Supabase's does (measured by the probe, DESIGN §8.3); the session road with
+// an Auth server that answers as Supabase's does (measured on the local stack, DESIGN §8.3); the session road with
 // a real session is the UI gate's (an admin save works, the connector account gets nowhere).
 
 const jwt = (claims: Record<string, unknown>) => ['e30', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'sig'].join('.');

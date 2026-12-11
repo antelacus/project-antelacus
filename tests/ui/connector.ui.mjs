@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 const h = () => import('./harness.mjs');
 const c = () => import('./connector-harness.mjs');
 
-test('acceptance mcp-publishing §5.1-g the connector account gets no admin page, no upload, and no session from the login page', { todo: 'Batch 2' }, async () => {
+test('acceptance mcp-publishing §5.1-g the connector account gets no admin page, no upload, and no session from the login page', async () => {
   const { loginAs, CONNECTOR_ACCOUNT } = await c();
   const { page, close } = await loginAs(CONNECTOR_ACCOUNT, '/admin/login');
   try {
@@ -20,13 +20,36 @@ test('acceptance mcp-publishing §5.1-g the connector account gets no admin page
   } finally { await close(); }
 });
 
-test('acceptance mcp-publishing §5.1-h consent: only the connector account approves, only for an allowed callback, and the admin session is untouched', { todo: 'Batch 2' }, async () => {
+test('acceptance mcp-publishing §5.1-h consent: only the connector account approves, only for an allowed callback, and the admin session is untouched', async () => {
   const { authorize, ADMIN_ACCOUNT, CONNECTOR_ACCOUNT } = await c();
   assert.equal((await authorize({ approveAs: ADMIN_ACCOUNT })).approved, false, 'the admin approved');
   assert.equal((await authorize({ approveAs: CONNECTOR_ACCOUNT, redirectUri: 'https://elsewhere.example/callback' })).approved, false, 'a callback off the list was approved');
   const ok = await authorize({ approveAs: CONNECTOR_ACCOUNT, signedInAs: ADMIN_ACCOUNT });
   assert.equal(ok.approved, true);
   assert.equal(ok.browserUser, ADMIN_ACCOUNT.email, 'the browser session changed hands');
+});
+
+test('acceptance mcp-publishing §5.2-a/-b, §5.6-a/-e on the stack: a real authorization reads a seeded draft; at read no write tool is offered; off refuses', async () => {
+  const { SEED } = await h();
+  const { connect, setSwitch } = await c();
+  const mcp = await connect({ mode: 'read' });
+  try {
+    assert.deepEqual((await mcp.tools()).sort(), ['get_item', 'list_items', 'list_tags']);
+    const { items } = await mcp.call('list_items', { type: 'post', status: 'draft' });
+    const draft = items.find((entry) => entry.title === SEED.draftTitle);
+    assert.ok(draft, 'the seeded draft is not in the list the connector account reads');
+    const read = await mcp.call('get_item', { type: 'post', slug: draft.slug });
+    assert.equal(read.item.title, SEED.draftTitle);
+    assert.match(read.version, /^\d+$/);
+    assert.equal(read.public_url, undefined, 'a draft was given a public address');
+    assert.equal((await mcp.call('get_item', { type: 'post', slug: 'no-such-item' })).reason, 'not_found');
+    await setSwitch('off');
+    for (const [method, params] of [['tools/list', {}], ['tools/call', { name: 'list_items', arguments: {} }]]) {
+      assert.equal((await mcp.raw(method, params)).status, 503, `${method} was answered with the switch off`);
+    }
+  } finally {
+    await setSwitch('off');
+  }
 });
 
 test('acceptance mcp-publishing §5.3-a a new draft is invisible to the public and readable through the connector', { todo: 'Batch 3' }, async () => {

@@ -34,6 +34,8 @@ type Props = {
   type: ContentType;
   initial: EditorValue | null;
   notice: { saved: string; stale: boolean } | null;
+  /** Open with the preview showing. */
+  preview?: boolean;
 };
 
 const empty = (lang: string): EditorValue => ({
@@ -72,11 +74,11 @@ function SubmitButton({ intent, children, primary }: { intent: 'draft' | 'publis
   );
 }
 
-export default function ContentEditor({ type, initial, notice }: Props) {
+export default function ContentEditor({ type, initial, notice, preview = false }: Props) {
   const [state, formAction] = useActionState<SaveState, FormData>(saveContentAction, null);
   const [value, setValue] = useState<EditorValue>(initial ?? empty(locales[0]));
   const [error, setError] = useState<string | null>(null);
-  const [showPreview, setShowPreview] = useState(false);
+  const [showPreview, setShowPreview] = useState(preview);
   const errors = state?.errors ?? {};
   const set = <K extends keyof EditorValue>(key: K, next: EditorValue[K]) => setValue((current) => ({ ...current, [key]: next }));
 

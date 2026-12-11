@@ -37,3 +37,10 @@ enabled = false
 
 [auth]
 site_url = "http://localhost:3918"
+
+# The connector: the OAuth server sends a browser to the site's consent page to approve a client, and
+# clients register themselves. Production sets the same three in the dashboard.
+[auth.oauth_server]
+enabled = true
+authorization_url_path = "/admin/oauth/consent"
+allow_dynamic_registration = true

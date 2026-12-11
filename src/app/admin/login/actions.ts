@@ -27,12 +27,18 @@ export async function login(formData: FormData) {
   }
 
   const supabase = await createSupabaseServerClient();
-  const { error } = await supabase.auth.signInWithPassword({
+  const { data, error } = await supabase.auth.signInWithPassword({
     email: parsed.data.email,
     password: parsed.data.password,
   });
 
-  if (error) {
+  // The admin is the only account with a session here. Any other account's correct password — the
+  // connector account's above all — is answered like a wrong one, and the session it just opened is
+  // closed: this one only, since signing out everywhere would revoke what that account has authorised.
+  if (!error && data.user?.app_metadata?.role !== 'admin') {
+    await supabase.auth.signOut({ scope: 'local' });
+  }
+  if (error || data.user?.app_metadata?.role !== 'admin') {
     redirect(`/admin/login?error=credentials&next=${encodeURIComponent(nextPath)}`);
   }
 

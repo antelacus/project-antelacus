@@ -15,7 +15,7 @@ export async function generateMetadata({ params }: { params: Promise<{ type: str
 
 type Props = {
   params: Promise<{ type: string; slug: string }>;
-  searchParams: Promise<{ saved?: string; stale?: string }>;
+  searchParams: Promise<{ saved?: string; stale?: string; preview?: string }>;
 };
 
 export default async function AdminContentEditorPage({ params, searchParams }: Props) {
@@ -26,7 +26,10 @@ export default async function AdminContentEditorPage({ params, searchParams }: P
 
   let value: EditorValue | null = null;
   if (slug !== 'new') {
-    const row = await getAdminRow(await getAdminReadClient(`/admin/content/${type.data}`), type.data, slug);
+    // Signed out, the way back is this item — with its preview open when that is what was asked for (the
+    // address the connector hands out).
+    const here = `/admin/content/${type.data}/${encodeURIComponent(slug)}${query.preview === '1' ? '?preview=1' : ''}`;
+    const row = await getAdminRow(await getAdminReadClient(here), type.data, slug);
     if (!row) notFound();
     value = {
       id: row.id,
@@ -50,5 +53,5 @@ export default async function AdminContentEditorPage({ params, searchParams }: P
     };
   }
 
-  return <ContentEditor type={type.data} initial={value} notice={query.saved ? { saved: query.saved, stale: query.stale === '1' } : null} />;
+  return <ContentEditor type={type.data} initial={value} preview={query.preview === '1'} notice={query.saved ? { saved: query.saved, stale: query.stale === '1' } : null} />;
 }
