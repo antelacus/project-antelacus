@@ -1,0 +1,89 @@
+import {
+  bearerAuthChallengeResponse,
+  createMcpHandler,
+  getOAuthProtectedResourceMetadataUrl,
+  McpServer,
+  OAuthError,
+  OAuthErrorCode,
+  verifyBearerToken,
+  type AuthInfo,
+} from '@modelcontextprotocol/server';
+
+import { callTool, readMode, TOOLS, toolsFor, type ToolDeps } from '@/lib/server/connector';
+import { connectorUrl } from '@/lib/server/connector/config';
+import { askAuth, verifyConnectorToken } from '@/lib/server/connector/verify';
+import { createSupabaseTokenClient } from '@/lib/supabase/token';
+
+// The connector's address (mcp-publishing DESIGN §2): the protocol's shell and nothing else. In order —
+// is the connector configured here, is the token the connector account's, where does the switch stand —
+// and only then the SDK, which speaks MCP over the tools the switch position offers.
+
+const refusal = (status: number, message: string) =>
+  Response.json({ error: message }, { status, headers: { 'cache-control': 'no-store' } });
+
+// A fresh server per request, holding exactly the tools of the position read for this request.
+function serverFor(deps: ToolDeps) {
+  const server = new McpServer({ name: 'antelacus', version: '1.0.0' });
+  for (const name of toolsFor(deps.mode)) {
+    const { description, input, kind } = TOOLS[name];
+    server.registerTool(name, { description, inputSchema: input, annotations: { readOnlyHint: kind === 'read' } }, async (args) => {
+      // A refusal is a result too, so the model can read why and what to do next.
+      const result = await callTool(name, args, deps);
+      return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], isError: !result.ok };
+    });
+  }
+  return server;
+}
+
+const handler = createMcpHandler(
+  ({ authInfo }) => {
+    const deps = authInfo?.extra?.deps as ToolDeps | undefined;
+    if (!deps) throw new Error('the connector was reached without its checks');
+    return serverFor(deps);
+  },
+  {
+    responseMode: 'json',
+    // Never the error's own words or the SDK's diagnostics: either can quote a request (REQ §6).
+    onerror: (error) => console.error(`[connector] ${error.name}`),
+    logger: {},
+  },
+);
+
+async function handle(request: Request): Promise<Response> {
+  const address = connectorUrl();
+  if (!address) return new Response(null, { status: 404 });
+
+  // The SDK's gate answers a missing or invalid token with the 401 that tells a client where to authorise.
+  // Two refusals are not that: an account that may not use the connector, and an Auth server that could
+  // not be asked — re-authorising would change neither, so the client must not be told to.
+  const resourceMetadataUrl = getOAuthProtectedResourceMetadataUrl(address);
+  let refused: Response | undefined;
+  let auth: AuthInfo;
+  try {
+    auth = await verifyBearerToken(request.headers.get('authorization'), {
+      resourceMetadataUrl,
+      verifier: {
+        async verifyAccessToken(token) {
+          const verdict = await verifyConnectorToken(token, { getUser: askAuth });
+          if (verdict.ok) return { token, clientId: verdict.clientId, scopes: [], expiresAt: verdict.expiresAt };
+          if (verdict.reason === 'not_the_connector_account') refused = refusal(403, 'This account may not use the connector.');
+          if (verdict.reason === 'auth_unreachable') refused = refusal(503, 'The account could not be confirmed. Try again shortly.');
+          throw new OAuthError(OAuthErrorCode.InvalidToken, 'The token is not valid here.');
+        },
+      },
+    });
+  } catch (error) {
+    return refused ?? bearerAuthChallengeResponse(error, { resourceMetadataUrl });
+  }
+
+  // Read once: a call in progress finishes under the position it started with.
+  const readClient = createSupabaseTokenClient(auth.token);
+  const mode = await readMode(readClient);
+  if (mode === 'off') return refusal(503, 'The connector is switched off.');
+
+  const deps: ToolDeps = { mode, readClient, origin: address.origin };
+  return handler.fetch(request, { authInfo: { ...auth, extra: { deps } } });
+}
+
+// GET and DELETE are the protocol's session operations; the SDK answers them 405 here, after the same checks.
+export { handle as DELETE, handle as GET, handle as POST };

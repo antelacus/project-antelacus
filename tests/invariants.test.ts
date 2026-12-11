@@ -87,7 +87,8 @@ test('invariant 8 — every top-level entry of src/app and public/ is registered
   // The middleware answers 404 for any first segment it does not know, so an unregistered file or route is never served.
   const routing = (await import('../src/i18n/routing')) as { localizedSections: readonly string[]; unlocalizedTrees: readonly string[]; unlocalizedFiles: readonly string[] };
   const known = new Set<string>(['[locale]', 'og.png', ...routing.localizedSections, ...routing.unlocalizedTrees, ...routing.unlocalizedFiles]);
-  const isRouteEntry = (dir: string, name: string) => !name.startsWith('.') && (statSync(join(dir, name)).isDirectory() || dir.endsWith('public'));
+  // A directory counts whatever its name (`.well-known` is a route); a stray dotfile in public/ is not served on purpose.
+  const isRouteEntry = (dir: string, name: string) => statSync(join(dir, name)).isDirectory() || (dir.endsWith('public') && !name.startsWith('.'));
 
   const entries = ['src/app', 'public'].flatMap((dir) => readdirSync(join(ROOT, dir)).filter((name) => isRouteEntry(join(ROOT, dir), name)));
   assert.ok(entries.length >= 8, `found ${entries.length} entries — the scan looks broken`);

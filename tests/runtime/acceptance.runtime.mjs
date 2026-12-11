@@ -320,7 +320,7 @@ const WITH_CONNECTOR = process.env.RUNTIME_CONNECTOR === '1';
 const callConnector = (headers = {}) =>
   fetch(`${BASE}/api/mcp`, { method: 'POST', redirect: 'manual', headers: { ...ACCESS, 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...headers }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
 
-test('mcp-publishing §5.1-a without a token the connector answers 401 with where to authorise, and no tool list', { todo: 'Batch 2' }, async () => {
+test('mcp-publishing §5.1-a without a token the connector answers 401 with where to authorise, and no tool list', async () => {
   if (!WITH_CONNECTOR) return;
   for (const headers of [{}, { authorization: 'Bearer not-a-token' }]) {
     const res = await callConnector(headers);
@@ -338,7 +338,7 @@ test('mcp-publishing §5.1-a without a token the connector answers 401 with wher
   }
 });
 
-test('mcp-publishing §5.1-d where the connector is not configured its address and its metadata are 404', { todo: 'Batch 2' }, async () => {
+test('mcp-publishing §5.1-d where the connector is not configured its address and its metadata are 404', async () => {
   if (WITH_CONNECTOR) return;
   assert.equal((await callConnector({ authorization: 'Bearer anything' })).status, 404);
   assert.equal((await get('/.well-known/oauth-protected-resource/api/mcp')).status, 404);

@@ -72,7 +72,7 @@ test('acceptance §5.1-c once the role is removed the same token is refused on i
   assert.equal((await verifyConnectorToken(token, { getUser: account(null) })).ok, false);
 });
 
-test('acceptance §5.1-d without a configured connector address the route does not exist, and staging may not configure one', { todo: 'Batch 2' }, async () => {
+test('acceptance §5.1-d without a configured connector address the route does not exist, and staging may not configure one', async () => {
   const before = process.env.CONNECTOR_URL;
   delete process.env.CONNECTOR_URL;
   try {

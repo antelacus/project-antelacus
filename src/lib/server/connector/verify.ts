@@ -10,7 +10,7 @@ import { getSupabasePublicEnv } from '@/lib/supabase/public-env';
 export type AccountLookup = (token: string) => Promise<{ id: string; app_metadata?: Record<string, unknown> | null } | null>;
 
 export type TokenVerdict =
-  | { ok: true; userId: string; clientId: string }
+  | { ok: true; userId: string; clientId: string; /** Seconds since the epoch, as the token states it. */ expiresAt?: number }
   | { ok: false; reason: 'not_an_authorization' | 'session_unknown' | 'auth_unreachable' | 'not_the_connector_account' };
 
 const AUTHORIZATION_CODE = 'oauth_provider/authorization_code';
@@ -18,19 +18,20 @@ export const CONNECTOR_ROLE = 'connector';
 
 // Read before Auth has vouched for the token, so nothing here is trusted yet: a forged token can claim any
 // client, and fails at the lookup. The claims only rule out what could never pass.
-function authorizationOf(token: string): string | null {
+function authorizationOf(token: string): { clientId: string; expiresAt?: number } | null {
   try {
-    const claims = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8')) as { client_id?: unknown; amr?: unknown };
+    const claims = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8')) as { client_id?: unknown; amr?: unknown; exp?: unknown };
     const methods = Array.isArray(claims.amr) ? claims.amr.map((entry) => (entry as { method?: unknown })?.method) : [];
-    return typeof claims.client_id === 'string' && claims.client_id && methods.includes(AUTHORIZATION_CODE) ? claims.client_id : null;
+    if (typeof claims.client_id !== 'string' || !claims.client_id || !methods.includes(AUTHORIZATION_CODE)) return null;
+    return { clientId: claims.client_id, expiresAt: typeof claims.exp === 'number' ? claims.exp : undefined };
   } catch {
     return null;
   }
 }
 
 export async function verifyConnectorToken(token: string, { getUser }: { getUser: AccountLookup }): Promise<TokenVerdict> {
-  const clientId = authorizationOf(token);
-  if (!clientId) return { ok: false, reason: 'not_an_authorization' };
+  const authorization = authorizationOf(token);
+  if (!authorization) return { ok: false, reason: 'not_an_authorization' };
 
   let account: Awaited<ReturnType<AccountLookup>>;
   try {
@@ -41,7 +42,7 @@ export async function verifyConnectorToken(token: string, { getUser }: { getUser
   if (!account) return { ok: false, reason: 'session_unknown' };
   // The account record, not the token's copy of it: a role removed a moment ago counts at once.
   if (account.app_metadata?.role !== CONNECTOR_ROLE) return { ok: false, reason: 'not_the_connector_account' };
-  return { ok: true, userId: account.id, clientId };
+  return { ok: true, userId: account.id, ...authorization };
 }
 
 const AUTH_TIMEOUT_MS = 5000;

@@ -117,12 +117,14 @@ export NEXT_PUBLIC_SUPABASE_URL="$API_URL" NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
 npm run build
 
 step "starting the app on $BASE_URL"
+# The connector exists on the writable server only, as on production; the read-only one stands in for staging.
+export CONNECTOR_URL="$BASE_URL/api/mcp"
 node_modules/.bin/next start -H localhost -p "$PORT" >"$DIST_DIR/server.log" 2>&1 &
 app_pid=$!
 if ! curl --silent --fail --output /dev/null --retry 60 --retry-connrefused --retry-delay 1 --max-time 10 "$BASE_URL/og.png"; then
   echo "ui-check: the app did not come up" >&2; tail -40 "$DIST_DIR/server.log" >&2; exit 1
 fi
-env -u SUPABASE_SERVICE_ROLE_KEY node_modules/.bin/next start -H localhost -p "$RO_PORT" >"$DIST_DIR/server-readonly.log" 2>&1 &
+env -u SUPABASE_SERVICE_ROLE_KEY -u CONNECTOR_URL node_modules/.bin/next start -H localhost -p "$RO_PORT" >"$DIST_DIR/server-readonly.log" 2>&1 &
 ro_pid=$!
 if ! curl --silent --fail --output /dev/null --retry 60 --retry-connrefused --retry-delay 1 --max-time 10 "$RO_BASE_URL/og.png"; then
   echo "ui-check: the read-only app did not come up" >&2; tail -40 "$DIST_DIR/server-readonly.log" >&2; exit 1
@@ -148,6 +150,6 @@ BASE_URL="$BASE_URL" UI_ADMIN_EMAIL="$ADMIN_EMAIL" UI_ADMIN_PASSWORD="$ADMIN_PAS
 # Once per push: on the admin machine, or here when this run is the whole gate.
 if [[ -z "$SHARD" || "$SHARD" == admin ]]; then
   step "runtime suite with the database"
-  BASE_URL="$BASE_URL" RUNTIME_DB=1 node --test tests/runtime/acceptance.runtime.mjs || { s=$?; (( status )) || status=$s; }
+  BASE_URL="$BASE_URL" RUNTIME_DB=1 RUNTIME_CONNECTOR=1 node --test tests/runtime/acceptance.runtime.mjs || { s=$?; (( status )) || status=$s; }
 fi
 exit "$status"
