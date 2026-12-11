@@ -5,6 +5,7 @@ import type { User } from '@supabase/supabase-js';
 
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { createSupabaseServiceRoleClient } from '@/lib/supabase/service-role';
+import { askAuth, verifyConnectorToken, type TokenVerdict } from './connector/verify';
 import { hasSupabaseServiceRoleEnv, READ_ONLY_MESSAGE, ReadOnlyEnvironment } from './supabase-env';
 
 export { READ_ONLY_MESSAGE, ReadOnlyEnvironment };
@@ -52,11 +53,32 @@ export async function getAdminReadClient(nextPath: string = '/admin') {
   return createSupabaseServerClient();
 }
 
-// Writes only. The service-role client bypasses RLS, so it is handed out only here, after the admin
-// check. A check in a layout does not protect a page: Next renders both in parallel and streams the
-// page's data before the layout's redirect lands.
-export async function getAdminServiceRoleClient(nextPath: string = '/admin') {
-  await requireAdminUser(nextPath);
+/** What a caller holds. The entry point names the kind; it is never guessed from the request. */
+export type Credential = { kind: 'session'; nextPath?: string } | { kind: 'token'; token: string };
+
+export class NotTheConnector extends Error {
+  constructor(readonly reason: Exclude<TokenVerdict, { ok: true }>['reason']) {
+    super('This account may not use the connector.');
+    this.name = 'NotTheConnector';
+  }
+}
+
+// The connector's side of the door: the token itself is checked, every time (connector/verify.ts).
+export async function requireConnectorToken(token: string): Promise<Extract<TokenVerdict, { ok: true }>> {
+  const verdict = await verifyConnectorToken(token, { getUser: askAuth });
+  if (!verdict.ok) throw new NotTheConnector(verdict.reason);
+  return verdict;
+}
+
+// Writes only. The service-role client bypasses RLS, so it is handed out only here, after the check that
+// belongs to the credential: a browser session must be the admin's, a token must be the connector's. The
+// two never stand in for each other — a token call does not look at cookies, a session call takes no token —
+// so an admin's token opens nothing and neither does the connector account's session. A check in a layout
+// does not protect a page: Next renders both in parallel and streams the page's data before the layout's
+// redirect lands.
+export async function getAdminServiceRoleClient(credential: Credential) {
+  if (credential.kind === 'token') await requireConnectorToken(credential.token);
+  else await requireAdminUser(credential.nextPath);
   if (!hasSupabaseServiceRoleEnv()) throw new ReadOnlyEnvironment();
   return createSupabaseServiceRoleClient();
 }

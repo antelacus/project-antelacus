@@ -1,5 +1,7 @@
 import 'server-only';
 
+import { getSupabasePublicEnv } from '@/lib/supabase/public-env';
+
 // Who may call the connector: a token that Supabase Auth still vouches for, that belongs to the connector
 // account as that account is right now, and that was issued by an approved authorization — not by signing
 // in with the account's password. It does not tell clients apart (mcp-publishing DESIGN §4, §9).
@@ -41,3 +43,19 @@ export async function verifyConnectorToken(token: string, { getUser }: { getUser
   if (account.app_metadata?.role !== CONNECTOR_ROLE) return { ok: false, reason: 'not_the_connector_account' };
   return { ok: true, userId: account.id, clientId };
 }
+
+const AUTH_TIMEOUT_MS = 5000;
+
+// One request with a hard timeout and a three-way answer (the account, no such session, could not ask),
+// which is why it is a plain fetch and not the Supabase client: the client folds the last two together.
+export const askAuth: AccountLookup = async (token) => {
+  const { url, publishableKey } = getSupabasePublicEnv();
+  const res = await fetch(`${url}/auth/v1/user`, {
+    headers: { apikey: publishableKey, authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
+    cache: 'no-store',
+  });
+  if (res.status === 401 || res.status === 403) return null;
+  if (!res.ok) throw new Error(`Auth answered ${res.status}`);
+  return (await res.json()) as { id: string; app_metadata?: Record<string, unknown> | null };
+};

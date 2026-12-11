@@ -35,7 +35,7 @@ test('only the admin guard imports the service-role client', () => {
   assert.deepEqual(importers, [GUARD_MODULE]);
 });
 
-test('the admin guard verifies the admin before creating the service-role client', () => {
+test('the guard checks the credential it was handed before creating the service-role client, on both roads', () => {
   const source = ts.createSourceFile(
     GUARD_MODULE,
     readFileSync(join(ROOT, GUARD_MODULE), 'utf8'),
@@ -48,12 +48,19 @@ test('the admin guard verifies the admin before creating the service-role client
   );
   assert.ok(guard?.body, `${GUARD_FUNCTION} is missing from ${GUARD_MODULE}`);
 
-  const calls = guard.body.statements.map((statement) => statement.getText(source));
-  assert.match(calls[0] ?? '', /^await requireAdminUser\(/, 'the first statement must be the admin check');
+  // The first statement is the fork on the credential's kind; each arm is one awaited check and nothing else,
+  // so no road reaches the rest of the function unchecked and neither check can stand in for the other.
+  const [fork, ...rest] = guard.body.statements;
+  assert.ok(fork && ts.isIfStatement(fork) && fork.elseStatement, 'the first statement must be the fork on the credential kind');
+  assert.equal(fork.expression.getText(source), "credential.kind === 'token'");
+  assert.match(fork.thenStatement.getText(source), /^await requireConnectorToken\(credential\.token\);$/, 'the token road must check the token');
+  assert.match(fork.elseStatement.getText(source), /^await requireAdminUser\(credential\.nextPath\);$/, 'the session road must check the admin');
   assert.ok(
-    calls.slice(1).some((text) => text.includes('createSupabaseServiceRoleClient(')),
-    'the client must be created after the check, inside the guard',
+    rest.some((statement) => statement.getText(source).includes('createSupabaseServiceRoleClient(')),
+    'the client must be created after the fork, inside the guard',
   );
+  // And nowhere else in the module.
+  assert.equal(source.getFullText().split('createSupabaseServiceRoleClient(').length - 1, 1);
 });
 
 test(`${SERVICE_ROLE_MODULE} still exists (the scan above is not vacuous)`, () => {

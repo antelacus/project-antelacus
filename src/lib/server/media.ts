@@ -39,7 +39,7 @@ export async function uploadImage(input: { type: ContentType; slug: string; file
   if (file.size > MAX_IMAGE_BYTES) throw new UploadRejected(`Larger than ${MAX_IMAGE_BYTES / 1024 / 1024} MB`);
   if (file.size === 0) throw new UploadRejected('The file is empty');
 
-  const client = await getAdminServiceRoleClient('/admin');
+  const client = await getAdminServiceRoleClient({ kind: 'session', nextPath: '/admin' });
   const prepared = await prepareImage(Buffer.from(await file.arrayBuffer()), file.type, extension);
   const path = `${type}/${slug}/${randomBytes(4).toString('hex')}-${safeName(file.name)}.${prepared.extension}`;
   const { error } = await client.storage

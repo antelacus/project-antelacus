@@ -40,7 +40,7 @@ export async function saveContentAction(_previous: SaveState, formData: FormData
   const status = text('intent') === 'publish' ? 'published' : 'draft';
   let outcome: Awaited<ReturnType<typeof publishContent>>;
   try {
-    outcome = await publishContent(() => getAdminServiceRoleClient(`/admin/content/${type.data}`), {
+    outcome = await publishContent(() => getAdminServiceRoleClient({ kind: 'session', nextPath: `/admin/content/${type.data}` }), {
       type: type.data,
       id: text('id') || undefined,
       slug: text('slug') ?? '',
