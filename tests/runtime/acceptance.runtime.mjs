@@ -311,3 +311,35 @@ test('§5.9-a one <main>, and the navigation sits before it', async () => {
     }
   }
 });
+
+// ---------- v2.6.0 (docs/features/mcp-publishing/REQ.md); todo until the named batch lands ----------
+
+// The connector exists only where its address is configured: production and the UI gate's local stack set
+// RUNTIME_CONNECTOR=1; staging and a database-less local build do not, and there the address is a 404.
+const WITH_CONNECTOR = process.env.RUNTIME_CONNECTOR === '1';
+const callConnector = (headers = {}) =>
+  fetch(`${BASE}/api/mcp`, { method: 'POST', redirect: 'manual', headers: { ...ACCESS, 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...headers }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+
+test('mcp-publishing §5.1-a without a token the connector answers 401 with where to authorise, and no tool list', { todo: 'Batch 2' }, async () => {
+  if (!WITH_CONNECTOR) return;
+  for (const headers of [{}, { authorization: 'Bearer not-a-token' }]) {
+    const res = await callConnector(headers);
+    assert.equal(res.status, 401);
+    assert.doesNotMatch(await res.text(), /list_items|save_draft/);
+    const pointer = /resource_metadata="([^"]+)"/.exec(res.headers.get('www-authenticate') ?? '')?.[1];
+    assert.ok(pointer, 'no resource_metadata in WWW-Authenticate');
+    // Following the pointer must work: the proxy answers the site's HTML 404 for a path it does not know.
+    const metadata = await fetch(pointer, { headers: ACCESS });
+    assert.equal(metadata.status, 200);
+    assert.match(metadata.headers.get('content-type') ?? '', /application\/json/);
+    const { resource, authorization_servers: servers } = await metadata.json();
+    assert.equal(resource, `${BASE}/api/mcp`);
+    assert.match(servers[0], /\/auth\/v1$/);
+  }
+});
+
+test('mcp-publishing §5.1-d where the connector is not configured its address and its metadata are 404', { todo: 'Batch 2' }, async () => {
+  if (WITH_CONNECTOR) return;
+  assert.equal((await callConnector({ authorization: 'Bearer anything' })).status, 404);
+  assert.equal((await get('/.well-known/oauth-protected-resource/api/mcp')).status, 404);
+});

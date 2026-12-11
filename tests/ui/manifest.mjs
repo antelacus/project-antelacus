@@ -101,7 +101,7 @@ export function requiredCoverage() {
 // the aesthetic checks wait on purpose (§5.2-b) and go with the short admin and keyboard files.
 export const SHARDS = {
   public: { files: ['a11y.ui.mjs'] },
-  admin: { files: ['admin.ui.mjs', 'keyboard.ui.mjs', 'thesis.ui.mjs'] },
+  admin: { files: ['admin.ui.mjs', 'connector.ui.mjs', 'keyboard.ui.mjs', 'thesis.ui.mjs'] },
 };
 
 /** The combinations a shard reconciles; together the shards reconcile every one exactly once. */

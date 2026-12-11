@@ -1,0 +1,86 @@
+// REQ mcp-publishing — the criteria that need a browser or a real token from the local stack's OAuth server.
+// Each is `todo` with its batch until that batch lands. connector-harness.mjs (Batch 2) registers a client,
+// approves it on the consent page as the seeded connector account, and speaks MCP to the running server.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const h = () => import('./harness.mjs');
+const c = () => import('./connector-harness.mjs');
+
+test('acceptance mcp-publishing §5.1-g the connector account gets no admin page, no upload, and no session from the login page', { todo: 'Batch 2' }, async () => {
+  const { loginAs, CONNECTOR_ACCOUNT } = await c();
+  const { page, close } = await loginAs(CONNECTOR_ACCOUNT, '/admin/login');
+  try {
+    assert.match(page.url(), /\/admin\/login/, 'the login page let the connector account in');
+    assert.deepEqual((await page.context().cookies()).filter((cookie) => /auth-token/.test(cookie.name)), []);
+    await page.goto('/admin/content/post');
+    assert.match(page.url(), /\/admin\/login/);
+    const upload = await page.request.post('/api/admin/upload', { multipart: { type: 'post', slug: 'seed', file: { name: 'a.png', mimeType: 'image/png', buffer: Buffer.from('x') } } });
+    assert.ok([401, 403].includes(upload.status()), `upload answered ${upload.status()}`);
+  } finally { await close(); }
+});
+
+test('acceptance mcp-publishing §5.1-h consent: only the connector account approves, only for an allowed callback, and the admin session is untouched', { todo: 'Batch 2' }, async () => {
+  const { authorize, ADMIN_ACCOUNT, CONNECTOR_ACCOUNT } = await c();
+  assert.equal((await authorize({ approveAs: ADMIN_ACCOUNT })).approved, false, 'the admin approved');
+  assert.equal((await authorize({ approveAs: CONNECTOR_ACCOUNT, redirectUri: 'https://elsewhere.example/callback' })).approved, false, 'a callback off the list was approved');
+  const ok = await authorize({ approveAs: CONNECTOR_ACCOUNT, signedInAs: ADMIN_ACCOUNT });
+  assert.equal(ok.approved, true);
+  assert.equal(ok.browserUser, ADMIN_ACCOUNT.email, 'the browser session changed hands');
+});
+
+test('acceptance mcp-publishing §5.3-a a new draft is invisible to the public and readable through the connector', { todo: 'Batch 3' }, async () => {
+  const { anonymousHtml } = await h();
+  const { connect } = await c();
+  const mcp = await connect();
+  const slug = `draft-${Date.now()}`;
+  assert.equal((await mcp.call('save_draft', { type: 'post', slug, locale: 'en', title: 'Draft', body: 'text' })).ok, true);
+  assert.doesNotMatch(await anonymousHtml('/en/posts'), new RegExp(slug));
+  assert.equal((await fetch(`${mcp.base}/en/posts/${slug}`)).status, 404);
+  assert.equal((await mcp.call('get_item', { type: 'post', slug })).item.title, 'Draft');
+});
+
+test('acceptance mcp-publishing §5.4-a/-b each type: draft → publish → retitle → unpublish → publish again keeps the first publication time', { todo: 'Batch 3' }, async () => {
+  const { anonymousHtml } = await h();
+  const { connect, SECTION } = await c();
+  const mcp = await connect();
+  for (const type of ['post', 'note', 'gallery', 'project']) {
+    const slug = `flow-${type}-${Date.now()}`;
+    const list = `/en/${SECTION[type]}`;
+    await anonymousHtml(list); // warm the caches, so the next visit proves the invalidation
+    let { id, version } = await mcp.call('save_draft', { type, slug, locale: 'en', title: `First ${slug}`, body: 'text' });
+    ({ version } = await mcp.call('publish_change', { id, version, action: 'publish' }));
+    assert.match(await anonymousHtml(list), new RegExp(`First ${slug}`), `${type}: published but not listed`);
+    const firstPublished = (await mcp.call('get_item', { type, slug })).item.published_at;
+    ({ version } = await mcp.call('publish_change', { id, version, action: 'update', title: `Second ${slug}` }));
+    assert.match(await anonymousHtml(`${list}/${slug}`), new RegExp(`Second ${slug}`), `${type}: the new title is not on the next visit`);
+    ({ version } = await mcp.call('publish_change', { id, version, action: 'unpublish' }));
+    assert.doesNotMatch(await anonymousHtml(list), new RegExp(slug), `${type}: unpublished but still listed`);
+    assert.equal((await fetch(`${mcp.base}${list}/${slug}`)).status, 404);
+    await mcp.call('publish_change', { id, version, action: 'publish' });
+    assert.equal((await mcp.call('get_item', { type, slug })).item.published_at, firstPublished, `${type}: the publication time moved`);
+  }
+});
+
+test('acceptance mcp-publishing §5.5-a signed out, the upload page sends to the login page and back to itself', { todo: 'Batch 4' }, async () => {
+  const { loginAs, ADMIN_ACCOUNT } = await c();
+  const { page, close } = await loginAs(ADMIN_ACCOUNT, '/admin/upload/post/seed-upload');
+  try { assert.match(new URL(page.url()).pathname, /^\/admin\/upload\/post\/seed-upload$/); } finally { await close(); }
+});
+
+test('acceptance mcp-publishing §5.5-c/-d/-f three images uploaded at 375px become a cover, a body image and an ordered album on the public pages', { todo: 'Batch 4' }, async () => {
+  const { anonymousHtml } = await h();
+  const { connect, uploadImages } = await c();
+  const mcp = await connect();
+  const slug = `album-${Date.now()}`;
+  await uploadImages({ type: 'gallery', slug, count: 3, viewport: { width: 375, height: 667 } });
+  const { images } = await mcp.call('list_uploads', { type: 'gallery', slug });
+  assert.equal(images.length, 3);
+  const album = [images[2], images[0], images[1]].map((image, i) => ({ public_url: image.url, storage_path: image.path, alt_text: `alt ${i}`, sort_order: i }));
+  const { id, version } = await mcp.call('save_draft', { type: 'gallery', slug, locale: 'en', title: slug, body: `![in body](${images[0].url})`, cover: images[2].url, images: album });
+  await mcp.call('publish_change', { id, version, action: 'publish' });
+  const html = await anonymousHtml(`/en/gallery/${slug}`);
+  const position = (text) => html.indexOf(text);
+  assert.ok(position('alt 0') > -1 && position('alt 0') < position('alt 1') && position('alt 1') < position('alt 2'), 'the album is not in the order written');
+  assert.match(html, /in body/);
+});
