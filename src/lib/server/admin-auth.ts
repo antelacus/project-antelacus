@@ -5,22 +5,14 @@ import type { User } from '@supabase/supabase-js';
 
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { createSupabaseServiceRoleClient } from '@/lib/supabase/service-role';
-import { hasSupabaseServiceRoleEnv } from './supabase-env';
+import { hasSupabaseServiceRoleEnv, READ_ONLY_MESSAGE, ReadOnlyEnvironment } from './supabase-env';
+
+export { READ_ONLY_MESSAGE, ReadOnlyEnvironment };
 
 export type AdminSession = {
   email: string;
   user: User;
 };
-
-// What a save shows where the service-role key is absent (staging): the admin opens and reads, never writes.
-export const READ_ONLY_MESSAGE = 'Read-only environment — not saved.';
-
-export class ReadOnlyEnvironment extends Error {
-  constructor() {
-    super(READ_ONLY_MESSAGE);
-    this.name = 'ReadOnlyEnvironment';
-  }
-}
 
 // An admin is a user whose app_metadata.role is 'admin': only the service role can set app_metadata, and
 // the RLS policies read the same claim (supabase/migrations/20260928100000_admin_read.sql). getUser() asks

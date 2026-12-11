@@ -2,6 +2,8 @@
 # Applies every migration to a throwaway Postgres (same major as Supabase's) and exercises
 # save_content_item: idempotent on the natural key, update by id, relations replaced, publication
 # date kept, cover dropped when not in the image set, and all-or-nothing on a failing relation.
+# Then what a caller that read first relies on (mcp-publishing REQ §5.3, DESIGN §4): the revision, the two
+# expectations under both commit orders of two connections, and tag names kept.
 # Needs Docker. Prints one line per check; exits non-zero on the first failure.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -73,6 +75,57 @@ check "and leaves no parent row behind" "0" "$(psql -c "select count(*) from pub
 
 check "slug unique per type across locales" "1" "$( psql -c "insert into public.content_items (content_type, slug, title, body_markdown, locale) values ('note','renamed','x','','fr');" >/dev/null 2>&1 && echo 0 || echo 1 )"
 check "anon cannot call the function" "1" "$( psql -c "set role anon; select public.save_content_item('{}'::jsonb);" >/dev/null 2>&1 && echo 0 || echo 1 )"
+# ---------- mcp-publishing: revision, expectations, tag names ----------
+# The SQLSTATE a statement fails with; empty when it succeeds.
+sqlstate() { docker exec -i "$NAME" psql -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -U postgres -d app -q -t -A -c "$1" 2>&1 >/dev/null | sed -n 's/^.*ERROR: *\([A-Z0-9]\{5\}\).*/\1/p' | head -1; }
+rev() { psql -c "select revision from public.content_items where id='$1'"; }
+call() { echo "select public.save_content_item('$1'::jsonb)"; }
+item='"content_type":"post","slug":"versioned","title":"V","body_markdown":"b","locale":"en","status":"draft"'
+
+vid=$(save "{$item,\"expect_absent\":true}")
+check "a new row starts at revision 1" "1" "$(rev "$vid")"
+check "the saved row comes back with its revision" "2" "$(psql -c "select revision from public.save_content_item('{$item,\"id\":\"$vid\",\"expect_revision\":1}'::jsonb)")"
+psql -c "update public.content_items set title = title where id='$vid'" >/dev/null
+check "a hand edit moves the revision too" "3" "$(rev "$vid")"
+save "{$item,\"id\":\"$vid\",\"tags\":[\"only-a-tag-changed\"]}" >/dev/null
+check "a change to relations alone moves it" "4" "$(rev "$vid")"
+
+check "§5.3-c a stale revision is refused as CI002" "CI002" "$(sqlstate "$(call "{$item,\"id\":\"$vid\",\"title\":\"late\",\"expect_revision\":3}")")"
+check "§5.3-c the refusal names the current revision" "4" "$(docker exec -i "$NAME" psql -v VERBOSITY=verbose -U postgres -d app -q -t -A -c "$(call "{$item,\"id\":\"$vid\",\"expect_revision\":3}")" 2>&1 | sed -n 's/^DETAIL: *//p')"
+check "§5.3-c and changes nothing" "V:4" "$(psql -c "select title||':'||revision from public.content_items where id='$vid'")"
+check "an id that matches no row is CI001" "CI001" "$(sqlstate "$(call "{$item,\"id\":\"00000000-0000-4000-8000-000000000000\",\"expect_revision\":1}")")"
+
+check "§5.3-d a new item whose slug exists is refused as CI003" "CI003" "$(sqlstate "$(call "{$item,\"title\":\"second\",\"expect_absent\":true}")")"
+check "§5.3-d also when the existing one is in another language" "CI003" "$(sqlstate "$(call "{$item,\"locale\":\"fr\",\"expect_absent\":true}")")"
+check "§5.3-d the first is untouched and alone" "1:V" "$(psql -c "select count(*)||':'||max(title) from public.content_items where content_type='post' and slug='versioned'")"
+
+# Two connections, both commit orders. The first holds its transaction open; the second must wait for it and
+# then be judged against what it committed.
+hold() { docker exec -i "$NAME" psql -v ON_ERROR_STOP=1 -U postgres -d app -q -c "begin; $1; select pg_sleep(3); commit;" >/dev/null & }
+r=$(rev "$vid")
+hold "$(call "{$item,\"id\":\"$vid\",\"title\":\"first writer\",\"expect_revision\":$r}")"; sleep 1
+check "§5.3-c two savers of one revision: the second is refused" "CI002" "$(sqlstate "$(call "{$item,\"id\":\"$vid\",\"title\":\"second writer\",\"expect_revision\":$r}")")"
+wait
+check "§5.3-c and the first one's save stands" "first writer" "$(psql -c "select title from public.content_items where id='$vid'")"
+r=$(rev "$vid")
+hold "$(call "{$item,\"id\":\"$vid\",\"status\":\"published\"}")"; sleep 1
+check "§5.3-b a draft save that read before the admin published is refused" "CI002" "$(sqlstate "$(call "{$item,\"id\":\"$vid\",\"status\":\"draft\",\"expect_revision\":$r}")")"
+wait
+check "§5.3-b and the item stays published" "published" "$(psql -c "select status from public.content_items where id='$vid'")"
+hold "$(call '{"content_type":"post","slug":"raced","title":"winner","body_markdown":"b","locale":"en","status":"draft","expect_absent":true}')"; sleep 1
+check "§5.3-d two first saves of one slug: the second is refused" "CI003" "$(sqlstate "$(call '{"content_type":"post","slug":"raced","title":"loser","body_markdown":"b","locale":"zh-CN","status":"draft","expect_absent":true}')")"
+wait
+check "§5.3-d and there is one row, the first" "1:winner" "$(psql -c "select count(*)||':'||max(title) from public.content_items where slug='raced'")"
+
+tagged=$(save '{"content_type":"post","slug":"tagged","title":"T","body_markdown":"b","locale":"en","status":"published","tags":["Travel"]}')
+r=$(rev "$tagged")
+save '{"content_type":"note","slug":"tagging","title":"N","body_markdown":"b","locale":"en","status":"draft","tags":["travel"],"expect_absent":true,"keep_tag_names":true}' >/dev/null
+check "§5.3-i a save that keeps tag names leaves the published item's tag as it was" "Travel" "$(psql -c "select t.name from public.content_item_tags it join public.content_tags t on t.id=it.tag_id where it.content_item_id='$tagged'")"
+check "§5.3-i both items share the one tag" "2" "$(psql -c "select count(*) from public.content_item_tags it join public.content_tags t on t.id=it.tag_id where t.slug='travel'")"
+check "§5.3-i the published item's revision did not move" "$r" "$(rev "$tagged")"
+save '{"content_type":"note","slug":"tagging","title":"N","body_markdown":"b","locale":"en","status":"draft","tags":["TRAVEL"]}' >/dev/null
+check "without that key a save renames the tag, as the admin form always has" "TRAVEL" "$(psql -c "select name from public.content_tags where slug='travel'")"
+
 # site_pages: the about migration's rows, who may read and write, and a re-run that must not overwrite.
 check "the about page is in five languages, all published, none empty" "5" "$(psql -c "select count(*) from public.site_pages where slug='about' and status='published' and length(trim(body_markdown)) > 0 and length(trim(title)) > 0")"
 psql -c "insert into public.site_pages (slug, locale, title, body_markdown, status) values ('check','en','T','B','draft'), ('check','fr','T','B','published');" >/dev/null

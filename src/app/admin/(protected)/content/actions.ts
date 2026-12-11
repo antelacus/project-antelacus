@@ -2,70 +2,24 @@
 
 import { updateTag } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { z } from 'zod';
 
-import { locales } from '@/i18n/routing';
-import { isAllowedImageUrl, isSafeExternalUrl, isValidSlug } from '@/lib/content-slug';
 import { CONTENT_TYPES } from '@/lib/content-types';
 import { getAdminServiceRoleClient, requireAdminUser } from '@/lib/server/admin-auth';
-import { saveContent } from '@/lib/server/content-repo';
-import { contentTypeSchema, projectLinkTypeSchema } from '@/lib/server/database.types';
+import { contentTypeSchema } from '@/lib/server/database.types';
+import { publishContent } from '@/lib/server/publishing';
+import { READ_ONLY_MESSAGE } from '@/lib/server/supabase-env';
 
 export type SaveState = { errors: Record<string, string>; message?: string } | null;
 
-const jsonArray = <T extends z.ZodTypeAny>(item: T) =>
-  z.string().optional().transform((raw, ctx) => {
-    if (!raw) return [] as z.infer<T>[];
-    try {
-      const parsed = z.array(item).safeParse(JSON.parse(raw));
-      if (parsed.success) return parsed.data;
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: parsed.error.issues[0]?.message ?? 'invalid' });
-    } catch {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'not valid JSON' });
-    }
-    return z.NEVER;
-  });
-
-const formSchema = z.object({
-  type: contentTypeSchema,
-  id: z.string().uuid().optional().or(z.literal('')),
-  slug: z.string().trim().refine(isValidSlug, 'lowercase letters, digits and hyphens only (max 80)'),
-  title: z.string().trim().min(1, 'required'),
-  summary: z.string().trim().optional(),
-  content: z.string(),
-  tags: z.string().optional(),
-  lang: z.string().refine((value) => (locales as readonly string[]).includes(value), 'not a supported language'),
-  cover: z.string().trim().optional(),
-  displayDate: z.string().trim().optional(),
-  seoTitle: z.string().trim().optional(),
-  seoDescription: z.string().trim().optional(),
-  metadata: z.string().optional().transform((raw, ctx) => {
-    if (!raw) return {} as Record<string, unknown>;
-    try {
-      const parsed = JSON.parse(raw) as unknown;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
-    } catch { /* fall through */ }
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'not an object' });
-    return z.NEVER;
-  }),
-  images: jsonArray(z.object({
-    storage_path: z.string().min(1),
-    public_url: z.string().url(),
-    alt_text: z.string().nullable().optional(),
-    sort_order: z.number().int().nonnegative().optional(),
-    captured_at: z.string().nullable().optional(),
-  })),
-  links: jsonArray(z.object({
-    label: z.string().trim().min(1, 'a link needs a label'),
-    url: z.string().trim().refine(isSafeExternalUrl, 'links must be http(s)'),
-    link_type: projectLinkTypeSchema,
-  })),
-  intent: z.enum(['draft', 'publish']),
-}).superRefine((value, ctx) => {
-  // An album's text is its summary; every other type needs a body.
-  if (value.type !== 'gallery' && value.content.trim() === '') ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['content'], message: 'required' });
-  if (value.cover && !isAllowedImageUrl(value.cover)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['cover'], message: 'must be an image on this site or in the storage bucket' });
-});
+// The form's own part: three fields arrive as JSON text. What the values may be is the publishing core's to say.
+function parseJson(raw: string | undefined, fallback: unknown): { ok: true; value: unknown } | { ok: false } {
+  if (!raw) return { ok: true, value: fallback };
+  try {
+    return { ok: true, value: JSON.parse(raw) as unknown };
+  } catch {
+    return { ok: false };
+  }
+}
 
 const field = (formData: FormData, name: string) => {
   const value = formData.get(name);
@@ -77,41 +31,44 @@ export async function saveContentAction(_previous: SaveState, formData: FormData
   if (!type.success) return { errors: { type: 'unknown content type' } };
   await requireAdminUser(`/admin/content/${type.data}`);
 
-  const parsed = formSchema.safeParse(Object.fromEntries(
-    ['type', 'id', 'slug', 'title', 'summary', 'content', 'tags', 'lang', 'cover', 'displayDate', 'seoTitle', 'seoDescription', 'metadata', 'images', 'links', 'intent']
-      .map((name) => [name, field(formData, name)]),
-  ));
-  if (!parsed.success) {
-    const errors: Record<string, string> = {};
-    for (const issue of parsed.error.issues) errors[String(issue.path[0] ?? 'form')] ??= issue.message;
-    return { errors };
-  }
+  const text = (name: string) => field(formData, name);
+  const json = { metadata: parseJson(text('metadata'), {}), images: parseJson(text('images'), []), links: parseJson(text('links'), []) };
+  const broken = Object.entries(json).filter(([, parsed]) => !parsed.ok).map(([name]) => [name, 'not valid JSON']);
+  if (broken.length) return { errors: Object.fromEntries(broken) };
+  const value = (name: keyof typeof json) => (json[name] as { value: unknown }).value;
 
-  const input = parsed.data;
-  const status = input.intent === 'publish' ? 'published' : 'draft';
-  let saved: { slug: string };
+  const status = text('intent') === 'publish' ? 'published' : 'draft';
+  let outcome: Awaited<ReturnType<typeof publishContent>>;
   try {
-    saved = await saveContent(await getAdminServiceRoleClient(`/admin/content/${input.type}`), input.type, {
-      id: input.id || undefined,
-      slug: input.slug,
-      title: input.title,
-      summary: input.summary,
-      content: input.content,
-      tags: input.tags?.split(',') ?? [],
-      lang: input.lang,
-      cover: input.cover,
-      displayDate: input.displayDate,
+    outcome = await publishContent(() => getAdminServiceRoleClient(`/admin/content/${type.data}`), {
+      type: type.data,
+      id: text('id') || undefined,
+      slug: text('slug') ?? '',
+      title: text('title') ?? '',
+      summary: text('summary'),
+      content: text('content') ?? '',
+      tags: text('tags')?.split(',') ?? [],
+      lang: text('lang') ?? '',
+      cover: text('cover'),
+      displayDate: text('displayDate'),
       status,
-      seoTitle: input.seoTitle,
-      seoDescription: input.seoDescription,
-      metadata: input.metadata,
-      images: input.images.map((image, index) => ({ ...image, sort_order: index })),
-      links: input.links,
+      seoTitle: text('seoTitle'),
+      seoDescription: text('seoDescription'),
+      metadata: value('metadata'),
+      images: value('images'),
+      links: value('links'),
     });
   } catch (error) {
     // The transaction rolled back; nothing was written. The form keeps what was typed.
     return { errors: {}, message: error instanceof Error ? error.message : 'Could not save' };
   }
+  if (!outcome.ok) {
+    if (outcome.reason === 'invalid') return { errors: outcome.errors };
+    if (outcome.reason === 'read_only') return { errors: {}, message: READ_ONLY_MESSAGE };
+    // The form sets no expectation, so these cannot come back; said plainly if they ever do.
+    return { errors: {}, message: `Could not save: ${outcome.reason.replace('_', ' ')}` };
+  }
+  const saved = outcome;
 
   // Every page showing this type reads it through this tag. updateTag, not revalidateTag('max'): the
   // latter serves the stale page once and refreshes behind it, so the author's own change would show
@@ -120,9 +77,9 @@ export async function saveContentAction(_previous: SaveState, formData: FormData
   // cache lifetime.
   let stale = '';
   try {
-    updateTag(CONTENT_TYPES[input.type].tag);
+    updateTag(CONTENT_TYPES[type.data].tag);
   } catch {
     stale = '&stale=1';
   }
-  redirect(`/admin/content/${input.type}/${encodeURIComponent(saved.slug)}?saved=${status}${stale}`);
+  redirect(`/admin/content/${type.data}/${encodeURIComponent(saved.slug)}?saved=${status}${stale}`);
 }

@@ -14,6 +14,16 @@ function formatEnvError(error: z.ZodError): string {
   return error.issues.map((issue) => issue.message).join(' ');
 }
 
+// What a save shows where the service-role key is absent (staging): the admin opens and reads, never writes.
+export const READ_ONLY_MESSAGE = 'Read-only environment — not saved.';
+
+export class ReadOnlyEnvironment extends Error {
+  constructor() {
+    super(READ_ONLY_MESSAGE);
+    this.name = 'ReadOnlyEnvironment';
+  }
+}
+
 export function hasSupabaseServiceRoleEnv(): boolean {
   return serverSupabaseEnvSchema.safeParse(process.env).success;
 }

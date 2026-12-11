@@ -173,21 +173,26 @@ test('acceptance §5.3-f an exact replacement must match once; zero or two match
   assert.equal(w.saves()[0].body_markdown, 'one 2 one');
 });
 
-test('acceptance §5.3-g one validator for both doors refuses a bad slug, a javascript: link and an image from elsewhere', { todo: 'Batch 1' }, async () => {
+test('acceptance §5.3-g one validator for both doors refuses a bad slug, a javascript: link and an image from elsewhere', async () => {
   const { validateContent } = await load('../src/lib/server/publishing.js');
   process.env.NEXT_PUBLIC_SUPABASE_URL ??= 'https://project.supabase.co';
-  const good = { type: 'gallery', slug: 'album', lang: 'en', title: 'Album', body: '![a](/a.png)', status: 'draft', tags: [], cover: '/cover.png', images: [{ storage_path: 'gallery/album/a.webp', public_url: 'https://project.supabase.co/storage/v1/object/public/media/gallery/album/a.webp' }], links: [] };
-  assert.equal(validateContent(good).ok, true);
-  const bad: Record<string, Row> = {
-    slug: { slug: 'Not A Slug' },
-    link: { type: 'project', links: [{ label: 'x', url: 'javascript:alert(1)', link_type: 'other' }] },
-    cover: { cover: 'https://elsewhere.example/c.png' },
-    'album image': { images: [{ storage_path: 'x', public_url: 'https://elsewhere.example/a.png' }] },
-    'body image': { body: '![a](https://elsewhere.example/a.png)' },
+  const stored = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/media/gallery/album/a.webp`;
+  const good = { type: 'gallery', slug: 'album', lang: 'en', title: 'Album', content: `![a](/a.png) ![b][ref]\n\n[ref]: ${stored}`, status: 'draft', tags: [], cover: '/cover.png', images: [{ storage_path: 'gallery/album/a.webp', public_url: stored }], links: [] };
+  assert.deepEqual(validateContent(good).errors, undefined);
+  const bad: Record<string, [string, Row]> = {
+    slug: ['slug', { slug: 'Not A Slug' }],
+    link: ['links', { type: 'project', links: [{ label: 'x', url: 'javascript:alert(1)', link_type: 'other' }] }],
+    cover: ['cover', { cover: 'https://elsewhere.example/c.png' }],
+    'album image': ['images', { images: [{ storage_path: 'x', public_url: 'https://elsewhere.example/a.png' }] }],
+    'body image': ['content', { content: '![a](https://elsewhere.example/a.png)' }],
+    'body image by reference': ['content', { content: '![a][r]\n\n[r]: https://elsewhere.example/a.png' }],
+    'protocol-relative body image': ['content', { content: '![a](//elsewhere.example/a.png)' }],
   };
-  for (const [name, change] of Object.entries(bad)) assert.equal(validateContent({ ...good, ...change }).ok, false, name);
-  // The admin form validates with this function and no second schema of its own.
-  assert.match(read('src/app/admin/(protected)/content/actions.ts'), /validateContent\(/);
+  for (const [name, [field, change]] of Object.entries(bad)) assert.deepEqual(Object.keys(validateContent({ ...good, ...change }).errors ?? {}), [field], name);
+  // The admin form has no rules of its own: it decodes its fields and hands the item to the core.
+  const action = read('src/app/admin/(protected)/content/actions.ts');
+  assert.match(action, /publishContent\(/);
+  assert.doesNotMatch(action, /isValidSlug|isAllowedImageUrl|isSafeExternalUrl|from 'zod'/);
 });
 
 test('acceptance §5.3-i a connector save asks the database to keep existing tag names', { todo: 'Batch 3' }, async () => {
@@ -306,7 +311,7 @@ test('acceptance §5.6-d the runbook covers adding the connector, stopping one c
 
 // ---------- DESIGN §7 invariants ----------
 
-test('DESIGN §7 the save function is called by the content repo alone, and the repo\'s save by the publishing core alone', { todo: 'Batch 1' }, async () => {
+test('DESIGN §7 the save function is called by the content repo alone, and the repo\'s save by the publishing core alone', async () => {
   const { readdirSync, statSync } = await import('node:fs');
   const walk = (dir: string): string[] => readdirSync(join(ROOT, dir)).flatMap((name) => (statSync(join(ROOT, dir, name)).isDirectory() ? walk(join(dir, name)) : /\.tsx?$/.test(name) ? [join(dir, name)] : []));
   const files = walk('src');

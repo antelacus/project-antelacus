@@ -50,7 +50,7 @@ test('getPublished maps a hit and returns null for a miss or a draft', async () 
 test('saveContent is one call to the transactional function, carrying the type, the normalised tags and the relations', async () => {
   const db = seed();
   const result = await saveContent(asClient(db), 'note', { slug: 'n', title: 'N', content: 'c', tags: [' a ', 'b', 'a'], lang: 'en', status: 'draft' });
-  assert.deepEqual(result.tags, ['a', 'b']);
+  assert.deepEqual(result.ok && [result.tags, result.version, result.status], [['a', 'b'], '1', 'draft']);
   const [call] = db.rpcCalls('save_content_item');
   const payload = (call.args as { payload: Record<string, unknown> }).payload;
   assert.equal(payload.content_type, 'note');
