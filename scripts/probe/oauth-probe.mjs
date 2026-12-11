@@ -1,4 +1,4 @@
-// EXPLORATORY — deleted before the version PR. Answers mcp-publishing DESIGN §10 DQ-1..DQ-4 against the
+// EXPLORATORY — becomes the UI gate's connector harness in Batch 2. Answers mcp-publishing DESIGN §10 DQ-10 against the
 // local Supabase stack: it walks the OAuth authorization-code flow as a client would and reports what the
 // issued token is and can do. Prints findings only; never a token, code or password.
 import { createHash, randomBytes } from 'node:crypto';
@@ -123,6 +123,57 @@ async function main() {
   note('E browser session after the password change', await who(g.session));
   note('E reauthenticate endpoint with the token', (await as(g.access, '/reauthenticate')).status);
   note('E settings', await json(await fetch(`${AUTH}/settings`, { headers: { apikey: ANON } })));
+
+  // ---------- DESIGN §10 DQ-10 ----------
+  const claimsOf = (token) => JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString());
+  const shape = (c) => ({ has_client_id: 'client_id' in c, amr: c.amr?.map((m) => m.method), session_id: Boolean(c.session_id) });
+  // Starts an authorization for a client; whoever holds `bearer` then reads and answers it.
+  const start = async (clientId) => {
+    const verifier = b64url(randomBytes(32));
+    const q = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: b64url(createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256', state: 'probe' });
+    const res = await fetch(`${AUTHORIZE}?${q}`, { redirect: 'manual', headers: { apikey: ANON } });
+    const location = res.headers.get('location');
+    return { status: res.status, id: location ? new URL(location, API).searchParams.get('authorization_id') : null, verifier };
+  };
+  const describe = (body) => ({ keys: Object.keys(body).sort(), redirect_has_code: body.redirect_url ? new URL(body.redirect_url).searchParams.has('code') : null });
+
+  // --- F: is a password sign-in's token distinguishable from an OAuth-issued one?
+  g = await fresh();
+  note('F password sign-in token', shape(claimsOf(g.session)));
+  note('F OAuth-issued token', shape(claimsOf(g.access)));
+
+  // --- G: the account is deleted
+  note('G delete user', (await admin(`/admin/users/${g.id}`, { method: 'DELETE' })).status);
+  note('G after the account is deleted', await alive(g));
+
+  // --- H: the same account authorizes the same client a second time
+  g = await fresh();
+  let again = await start(g.clientId);
+  const details = await as(g.session, `/oauth/authorizations/${again.id}`);
+  note('H second authorization: details', { status: details.status, ...describe(await json(details)) });
+
+  // --- I: can the OAuth-issued token itself approve a new client?
+  g = await fresh();
+  const other = await register();
+  again = await start(other);
+  const readAs = await as(g.access, `/oauth/authorizations/${again.id}`);
+  note('I details read with the OAuth token', { status: readAs.status, ...describe(await json(readAs)) });
+  const approveAs = await as(g.access, `/oauth/authorizations/${again.id}/consent`, { method: 'POST', body: JSON.stringify({ action: 'approve' }) });
+  note('I consent with the OAuth token', { status: approveAs.status, ...describe(await json(approveAs)) });
+
+  // --- J: the approving session signs out locally (what the consent page would do after approving)
+  g = await fresh();
+  note('J logout?scope=local', (await as(g.session, '/logout?scope=local', { method: 'POST' })).status);
+  note('J after the approving session signed out locally', await alive(g));
+  note('J the approving session itself', await who(g.session));
+
+  // --- K: a denial
+  g = await fresh();
+  again = await start(await register());
+  await as(g.session, `/oauth/authorizations/${again.id}`);
+  const deny = await as(g.session, `/oauth/authorizations/${again.id}/consent`, { method: 'POST', body: JSON.stringify({ action: 'deny' }) });
+  const denied = await json(deny);
+  note('K deny', { status: deny.status, keys: Object.keys(denied).sort(), redirect_error: denied.redirect_url ? new URL(denied.redirect_url).searchParams.get('error') : null });
 }
 
 main().then(() => console.log('PROBE done'), (error) => { console.log(`PROBE stopped: ${error.message}`); process.exitCode = 0; });
