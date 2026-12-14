@@ -16,6 +16,7 @@ DIST_DIR=".next-ui"
 ADMIN_EMAIL="ui-admin@example.test"
 # A signed-in user who is not an admin: RLS must show it no draft (REQ release-pipeline §5.8-a).
 MEMBER_EMAIL="ui-member@example.test"
+CONNECTOR_EMAIL="ui-connector@example.test"
 # The same build without the service-role key, as staging runs it (§5.8-b/c).
 RO_PORT="${UI_READONLY_PORT:-3919}"
 RO_BASE_URL="http://localhost:$RO_PORT"
@@ -98,6 +99,7 @@ step "creating the synthetic admin"
 # the build or argv.
 ADMIN_PASSWORD="$(openssl rand -hex 16)"
 MEMBER_PASSWORD="$(openssl rand -hex 16)"
+CONNECTOR_PASSWORD="$(openssl rand -hex 16)"
 create_user() {
   curl --silent --show-error --fail --output /dev/null -X POST "$API_URL/auth/v1/admin/users" \
     -H "apikey: $SECRET_KEY" -H "Authorization: Bearer $SECRET_KEY" -H 'content-type: application/json' \
@@ -106,6 +108,8 @@ create_user() {
 # app_metadata.role is what makes an admin (src/lib/server/admin-auth.ts and the RLS policies).
 create_user "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\",\"email_confirm\":true,\"app_metadata\":{\"role\":\"admin\"}}"
 create_user "{\"email\":\"$MEMBER_EMAIL\",\"password\":\"$MEMBER_PASSWORD\",\"email_confirm\":true}"
+# The connector account: the only one that approves a connection, and no admin (tests/ui/connector-harness.mjs).
+create_user "{\"email\":\"$CONNECTOR_EMAIL\",\"password\":\"$CONNECTOR_PASSWORD\",\"email_confirm\":true,\"app_metadata\":{\"role\":\"connector\"}}"
 
 step "building against the stack"
 # From nothing: the directory keeps Turbopack's build cache and Next's data cache between runs, and a
@@ -117,12 +121,14 @@ export NEXT_PUBLIC_SUPABASE_URL="$API_URL" NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
 npm run build
 
 step "starting the app on $BASE_URL"
+# The connector exists on the writable server only, as on production; the read-only one stands in for staging.
+export CONNECTOR_URL="$BASE_URL/api/mcp"
 node_modules/.bin/next start -H localhost -p "$PORT" >"$DIST_DIR/server.log" 2>&1 &
 app_pid=$!
 if ! curl --silent --fail --output /dev/null --retry 60 --retry-connrefused --retry-delay 1 --max-time 10 "$BASE_URL/og.png"; then
   echo "ui-check: the app did not come up" >&2; tail -40 "$DIST_DIR/server.log" >&2; exit 1
 fi
-env -u SUPABASE_SERVICE_ROLE_KEY node_modules/.bin/next start -H localhost -p "$RO_PORT" >"$DIST_DIR/server-readonly.log" 2>&1 &
+env -u SUPABASE_SERVICE_ROLE_KEY -u CONNECTOR_URL node_modules/.bin/next start -H localhost -p "$RO_PORT" >"$DIST_DIR/server-readonly.log" 2>&1 &
 ro_pid=$!
 if ! curl --silent --fail --output /dev/null --retry 60 --retry-connrefused --retry-delay 1 --max-time 10 "$RO_BASE_URL/og.png"; then
   echo "ui-check: the read-only app did not come up" >&2; tail -40 "$DIST_DIR/server-readonly.log" >&2; exit 1
@@ -144,10 +150,13 @@ step "browser checks${SHARD:+ (shard $SHARD)}: $ui_files"
 BASE_URL="$BASE_URL" UI_ADMIN_EMAIL="$ADMIN_EMAIL" UI_ADMIN_PASSWORD="$ADMIN_PASSWORD" \
   UI_MEMBER_EMAIL="$MEMBER_EMAIL" UI_MEMBER_PASSWORD="$MEMBER_PASSWORD" UI_READONLY_BASE_URL="$RO_BASE_URL" \
   UI_SUPABASE_URL="$API_URL" UI_SUPABASE_PUBLISHABLE_KEY="$PUBLISHABLE_KEY" UI_SHARD="$SHARD" \
+  UI_CONNECTOR_EMAIL="$CONNECTOR_EMAIL" UI_CONNECTOR_PASSWORD="$CONNECTOR_PASSWORD" UI_SUPABASE_SECRET_KEY="$SECRET_KEY" \
   node --test --test-isolation=none --test-concurrency=1 --test-force-exit $ui_files || status=$?
+# A failure whose cause is on the server is unreadable without its log; the checks print only what they saw.
+if (( status )); then step "the server's log (last 60 lines)"; tail -60 "$DIST_DIR/server.log" | cut -c1-400 >&2 || true; fi
 # Once per push: on the admin machine, or here when this run is the whole gate.
 if [[ -z "$SHARD" || "$SHARD" == admin ]]; then
   step "runtime suite with the database"
-  BASE_URL="$BASE_URL" RUNTIME_DB=1 node --test tests/runtime/acceptance.runtime.mjs || { s=$?; (( status )) || status=$s; }
+  BASE_URL="$BASE_URL" RUNTIME_DB=1 RUNTIME_CONNECTOR=1 node --test tests/runtime/acceptance.runtime.mjs || { s=$?; (( status )) || status=$s; }
 fi
 exit "$status"

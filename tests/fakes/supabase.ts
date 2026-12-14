@@ -78,26 +78,32 @@ export function fakeSupabase(seed: Record<string, Row[]> = {}) {
     return api;
   }
 
-  // The transactional save (Batch 4's database function), modelled as: update by id when given, else
-  // upsert on the natural key; relations are replaced wholesale. Returns the parent row.
-  function saveContentItem(payload: Row) {
-    const { tags = [], images = [], links = [], ...item } = payload as Row & { tags?: string[]; images?: Row[]; links?: Row[] };
+  // The transactional save (the database function), modelled as: update by id when given, else upsert on
+  // the natural key; relations are replaced wholesale; every update bumps the revision. The three optional
+  // keys answer with the function's own SQLSTATEs. Returns the parent row.
+  function saveContentItem(payload: Row): { data: Row | null; error: { code: string; details: string | null; message: string } | null } {
+    const { tags = [], images = [], links = [], expect_absent, expect_revision, keep_tag_names, ...item } = payload as Row & { tags?: string[]; images?: Row[]; links?: Row[] };
+    void keep_tag_names;
+    const refuse = (code: string, details: string | null = null) => ({ data: null, error: { code, details, message: code } });
     const rows = rowsOf('content_items');
     const byId = item.id ? rows.find((row) => row.id === item.id) : undefined;
+    if (item.id && !byId) return refuse('CI001');
+    if (byId && expect_revision !== undefined && String(byId.revision ?? 1) !== String(expect_revision)) return refuse('CI002', String(byId.revision ?? 1));
+    if (expect_absent && rows.some((row) => row.content_type === item.content_type && row.slug === item.slug)) return refuse('CI003');
     const byKey = byId ?? rows.find((row) => row.content_type === item.content_type && row.locale === item.locale && row.slug === item.slug);
     let row: Row;
-    if (byKey) { Object.assign(byKey, item); row = byKey; } else { row = { id: newId(), ...item }; rows.push(row); }
+    if (byKey) { Object.assign(byKey, item, { revision: Number(byKey.revision ?? 1) + 1 }); row = byKey; } else { row = { ...item, id: newId(), revision: 1 }; rows.push(row); }
     tables.set('content_item_tags', rowsOf('content_item_tags').filter((r) => r.content_item_id !== row.id).concat(tags.map((name) => ({ content_item_id: row.id, tag: name }))));
     tables.set('gallery_images', rowsOf('gallery_images').filter((r) => r.content_item_id !== row.id).concat(images.map((image) => ({ content_item_id: row.id, ...image }))));
     tables.set('project_links', rowsOf('project_links').filter((r) => r.content_item_id !== row.id).concat(links.map((link) => ({ content_item_id: row.id, ...link }))));
-    return row;
+    return { data: row, error: null };
   }
 
   const client = {
     from: (table: string) => builder(table),
     rpc(name: string, args: Record<string, unknown> = {}) {
       rpcs.push({ name, args });
-      if (name === 'save_content_item') return Promise.resolve({ data: saveContentItem(args.payload as Row), error: null });
+      if (name === 'save_content_item') return Promise.resolve(saveContentItem(args.payload as Row));
       return Promise.resolve({ data: null, error: { message: `unknown function ${name}` } });
     },
   };

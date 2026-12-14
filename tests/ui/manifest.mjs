@@ -68,7 +68,9 @@ export const TEMPLATES = [
 // `anonymous` pages are opened without the synthetic admin's session.
 export const ADMIN_TEMPLATES = [
   { name: 'login', path: '/admin/login', anonymous: true, text: 'Sign in' },
+  { name: 'consent', path: '/admin/oauth/consent?authorization_id=none', anonymous: true, text: 'Approve' },
   { name: 'overview', path: '/admin', text: 'published' },
+  { name: 'upload', path: `/admin/upload/post/${SEED.post}`, text: 'Upload images' },
   { name: 'list', path: '/admin/content/post', text: SEED.draftTitle },
   { name: 'editor', path: `/admin/content/post/${SEED.post}`, text: SEED.postTitle },
   // Every other content type and the about page (REQ release-pipeline §5.10-d).
@@ -101,7 +103,7 @@ export function requiredCoverage() {
 // the aesthetic checks wait on purpose (§5.2-b) and go with the short admin and keyboard files.
 export const SHARDS = {
   public: { files: ['a11y.ui.mjs'] },
-  admin: { files: ['admin.ui.mjs', 'keyboard.ui.mjs', 'thesis.ui.mjs'] },
+  admin: { files: ['admin.ui.mjs', 'connector.ui.mjs', 'keyboard.ui.mjs', 'thesis.ui.mjs'] },
 };
 
 /** The combinations a shard reconciles; together the shards reconcile every one exactly once. */

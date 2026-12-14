@@ -32,7 +32,7 @@ export async function savePageAction(_previous: PageSaveState, formData: FormDat
   const { slug, locale, title, body, intent } = parsed.data;
   const status = intent === 'publish' ? 'published' : 'draft';
   try {
-    await savePageVersion(await getAdminServiceRoleClient(`/admin/pages/${slug}/${locale}`), { slug, locale, title, body, status });
+    await savePageVersion(await getAdminServiceRoleClient({ kind: 'session', nextPath: `/admin/pages/${slug}/${locale}` }), { slug, locale, title, body, status });
   } catch (error) {
     return { errors: {}, message: error instanceof Error ? error.message : 'Could not save' };
   }

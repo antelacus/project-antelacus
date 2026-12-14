@@ -38,6 +38,18 @@ Update this file when:
 - Revisit if: an old lowercase tag address turns out to be linked from outside, or Search Console shows clicks on one.
 - Scope of that triage: Search Console's coverage report and its drill-downs (404, soft 404, redirect, duplicate canonical), each URL rechecked on the live site. The `goodman.` and `white.` subdomains it also listed are other applications and were not examined.
 
+### TD-033 - The connector's tokens do not name the connector as their audience
+
+- Status: `Accepted` · Severity: `Low` · Area: `connector` · Identified: `2026-12-14` (v2.6.0, the pre-deploy review)
+- Context: the MCP authorization specification requires a server to confirm a token was issued for it; Supabase's OAuth server issues ordinary account tokens (`aud: authenticated`). What stands in for the audience, and why the alternative was not taken: `docs/features/mcp-publishing/DESIGN.md` §9.
+- Revisit if: the project's OAuth server gains a second use, or Supabase lets a client's tokens carry a resource of their own.
+
+### TD-034 - A save replaces metadata that is not an object, or a display date that is not text
+
+- Status: `Accepted` (won't fix) · Severity: `Low` · Area: `content` · Identified: `2026-12-14` (v2.6.0, the pre-deploy review)
+- Context: both doors read `extra_metadata` as an object with a text `displayDate` and write back what they understood, so an array, or a numeric date, put there by hand would be gone after the next save. Neither door can write such a shape, production holds none, and no page or editor reads one (the mappers ignore it, `tests/mappers-fallback.test.ts`). A database constraint was rejected: it would give the save function one more way to fail.
+- Revisit if: something other than the two doors starts writing `extra_metadata`.
+
 ## Findings of the 2026-09-21 scan
 
 Scope of that scan: dependency audit and freshness, lint/types/tests/fresh build, secrets across all 103 commits, app security (auth, server actions, RLS migrations, content rendering, headers), code structure, infrastructure files, and read-only probes of the live site. Not covered: `globals.css`, line-by-line reads of the large components, the live Supabase project settings, in-browser behaviour, the VPS itself. The admin-notes exposure found by the same scan was fixed in v2.1.3 and is not listed.

@@ -19,7 +19,7 @@ const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 const engines = { chromium, webkit };
 const browsers = new Map();
 
-async function browserFor(engine) {
+export async function browserFor(engine) {
   if (!browsers.has(engine)) browsers.set(engine, engines[engine].launch());
   return browsers.get(engine);
 }

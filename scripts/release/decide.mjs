@@ -3,9 +3,12 @@
 //   node scripts/release/decide.mjs <decision> '<json input>'   — prints the answer as JSON
 import { pathToFileURL } from 'node:url';
 
-/** Variables that must not be in staging's env file: staging reads production and must never write it. */
+/**
+ * Variables that must not be in staging's env file: staging reads production and must never write it, and
+ * the connector lives on production's address only.
+ */
 export function stagingEnvProblems(envText) {
-  const forbidden = ['SUPABASE_SERVICE_ROLE_KEY'];
+  const forbidden = ['SUPABASE_SERVICE_ROLE_KEY', 'CONNECTOR_URL'];
   const names = envText
     .split('\n')
     .map((line) => line.trim())

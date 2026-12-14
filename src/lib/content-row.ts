@@ -18,6 +18,8 @@ export type ContentRow = {
   published_at: string | null;
   created_at: string;
   updated_at: string;
+  /** How many times the row has been changed; a save that read the item sends it back (connector). */
+  revision?: number;
   locale: string;
   cover_image_url: string | null;
   seo_title?: string | null;

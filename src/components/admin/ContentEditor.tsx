@@ -34,6 +34,8 @@ type Props = {
   type: ContentType;
   initial: EditorValue | null;
   notice: { saved: string; stale: boolean } | null;
+  /** Open with the preview showing. */
+  preview?: boolean;
 };
 
 const empty = (lang: string): EditorValue => ({
@@ -41,12 +43,13 @@ const empty = (lang: string): EditorValue => ({
   metadata: {}, status: 'draft', images: [], links: [],
 });
 
-// datetime-local wants YYYY-MM-DDTHH:mm; the database may hold a full ISO string or, from before the
-// editor, a bare date. Either way the field shows the value instead of rejecting it as blank.
-const dateInput = (value: string) => {
+// A date picker shows YYYY-MM-DDTHH:mm and nothing else, while an item may hold a bare date, seconds, an
+// offset, or only a year or a year and month. So the form submits the stored text itself, which nothing
+// but the author's own edit replaces; null is a date the picker cannot show, edited as text instead.
+const pickerValue = (value: string) => {
   if (!value) return '';
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return `${value}T00:00`;
-  return value.includes('T') ? value.slice(0, 16) : '';
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value) ? value.slice(0, 16) : null;
 };
 
 // The body a lost tab left behind, read from this tab's storage once per page load and kept in step with
@@ -72,12 +75,14 @@ function SubmitButton({ intent, children, primary }: { intent: 'draft' | 'publis
   );
 }
 
-export default function ContentEditor({ type, initial, notice }: Props) {
+export default function ContentEditor({ type, initial, notice, preview = false }: Props) {
   const [state, formAction] = useActionState<SaveState, FormData>(saveContentAction, null);
   const [value, setValue] = useState<EditorValue>(initial ?? empty(locales[0]));
   const [error, setError] = useState<string | null>(null);
-  const [showPreview, setShowPreview] = useState(false);
+  const [showPreview, setShowPreview] = useState(preview);
   const errors = state?.errors ?? {};
+  // Decided by the stored date, not the one being typed: the field must not change kind under the author.
+  const dateAsText = pickerValue(initial?.displayDate ?? '') === null;
   const set = <K extends keyof EditorValue>(key: K, next: EditorValue[K]) => setValue((current) => ({ ...current, [key]: next }));
 
   // A new item's body is backed up in this tab as it is typed, so a lost tab does not lose it; the
@@ -120,6 +125,7 @@ export default function ContentEditor({ type, initial, notice }: Props) {
       <input type="hidden" name="id" value={initial?.id ?? ''} />
       <input type="hidden" name="content" value={content} />
       <input type="hidden" name="cover" value={value.cover} />
+      <input type="hidden" name="displayDate" value={value.displayDate} />
       <input type="hidden" name="metadata" value={JSON.stringify(initial?.metadata ?? {})} />
       {/* Enter in a text field submits through the first submit button; this one keeps the item's status. */}
       <button type="submit" name="intent" value={initial?.status === 'published' ? 'publish' : 'draft'} hidden aria-hidden tabIndex={-1} />
@@ -154,7 +160,11 @@ export default function ContentEditor({ type, initial, notice }: Props) {
             {locales.map((locale) => <option key={locale} value={locale}>{locale}</option>)}
           </select>
         </Field>
-        <Field label="Display date" error={errors.displayDate}><input type="datetime-local" name="displayDate" value={dateInput(value.displayDate)} onChange={(e) => set('displayDate', e.target.value)} /></Field>
+        <Field label="Display date" error={errors.displayDate}>
+          {dateAsText
+            ? <input value={value.displayDate} onChange={(e) => set('displayDate', e.target.value)} placeholder="YYYY, YYYY-MM or YYYY-MM-DD" />
+            : <input type="datetime-local" value={pickerValue(value.displayDate) ?? ''} onChange={(e) => set('displayDate', e.target.value)} />}
+        </Field>
         <Field label="Tags (comma separated)" error={errors.tags}><input name="tags" value={value.tags} onChange={(e) => set('tags', e.target.value)} /></Field>
       </div>
 

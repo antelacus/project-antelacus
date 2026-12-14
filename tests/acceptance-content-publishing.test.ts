@@ -162,6 +162,13 @@ test('acceptance §5.3 rule 5 a cover must be an image the public pages can show
   assert.equal(isAllowedImageUrl('https://images.unsplash.com/photo.jpg'), false, 'next/image and the CSP would refuse it');
   assert.equal(isAllowedImageUrl('//abc.supabase.co/x.jpg'), false);
   assert.equal(isAllowedImageUrl('http://abc.supabase.co/x.jpg'), false);
+  // The storage is the configured origin, scheme and port included: a local stack over http is admitted
+  // only where the site is configured with it.
+  assert.equal(isAllowedImageUrl('http://127.0.0.1:54321/storage/v1/object/public/media/post/x/1.jpg'), false);
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://127.0.0.1:54321';
+  assert.equal(isAllowedImageUrl('http://127.0.0.1:54321/storage/v1/object/public/media/post/x/1.jpg'), true);
+  assert.equal(isAllowedImageUrl('http://127.0.0.1:8000/storage/v1/object/public/media/post/x/1.jpg'), false);
+  assert.equal(isAllowedImageUrl('https://abc.supabase.co/storage/v1/object/public/media/post/x/1.jpg'), false);
 });
 
 test('acceptance §5.5-b the photo viewer builds its details from text, not HTML strings', () => {

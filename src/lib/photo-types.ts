@@ -57,14 +57,12 @@ function mapGalleryImageToPhotoInfo(image: GalleryImageRow, row: PhotoRecordRow)
   };
 }
 
-function getSortedGalleryImages(row: PhotoRecordRow): GalleryImageRow[] {
-  return [...(row.gallery_images ?? [])].sort((a, b) => {
-    if (a.sort_order !== b.sort_order) {
-      return a.sort_order - b.sort_order;
-    }
+/** An album's order: the position given, and for two images at one position the earlier upload first. */
+export const byAlbumOrder = (a: Pick<GalleryImageRow, 'sort_order' | 'created_at'>, b: Pick<GalleryImageRow, 'sort_order' | 'created_at'>) =>
+  a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at);
 
-    return a.created_at.localeCompare(b.created_at);
-  });
+function getSortedGalleryImages(row: PhotoRecordRow): GalleryImageRow[] {
+  return [...(row.gallery_images ?? [])].sort(byAlbumOrder);
 }
 
 export function mapPhotoRecordToPhotoMeta(row: PhotoRecordRow): PhotoMeta {

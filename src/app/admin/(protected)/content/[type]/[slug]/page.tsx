@@ -15,7 +15,7 @@ export async function generateMetadata({ params }: { params: Promise<{ type: str
 
 type Props = {
   params: Promise<{ type: string; slug: string }>;
-  searchParams: Promise<{ saved?: string; stale?: string }>;
+  searchParams: Promise<{ saved?: string; stale?: string; preview?: string }>;
 };
 
 export default async function AdminContentEditorPage({ params, searchParams }: Props) {
@@ -50,5 +50,5 @@ export default async function AdminContentEditorPage({ params, searchParams }: P
     };
   }
 
-  return <ContentEditor type={type.data} initial={value} notice={query.saved ? { saved: query.saved, stale: query.stale === '1' } : null} />;
+  return <ContentEditor type={type.data} initial={value} preview={query.preview === '1'} notice={query.saved ? { saved: query.saved, stale: query.stale === '1' } : null} />;
 }
