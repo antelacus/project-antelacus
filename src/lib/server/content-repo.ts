@@ -3,6 +3,7 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { CONTENT_TYPES, type FullOf, type MetaOf, type RowOf } from '@/lib/content-types';
+import { isTimestamp } from '@/lib/iso-date';
 import type { ContentStatus, ContentType, Database, Json } from '@/lib/server/database.types';
 
 // Every read and write of content_items, for every type. The client is handed in by the caller —
@@ -131,9 +132,13 @@ export type SaveContentInput = {
 };
 
 // An edit carries the row's metadata back in; only the display date is the editor's to set or clear.
-function mergeMetadata(existing: Record<string, unknown> | undefined, displayDate: string | undefined): Record<string, unknown> {
-  const { displayDate: _previous, ...rest } = existing ?? {};
+// A project's links live in project_links alone: the two keys that once held them are not carried on.
+function mergeMetadata(type: ContentType, existing: Record<string, unknown> | undefined, displayDate: string | undefined): Record<string, unknown> {
+  const { displayDate: _previous, ...kept } = existing ?? {};
   void _previous;
+  const { repo: _repo, demo: _demo, ...withoutLinks } = kept;
+  void _repo; void _demo;
+  const rest = type === 'project' ? withoutLinks : kept;
   return displayDate ? { ...rest, displayDate } : rest;
 }
 
@@ -151,6 +156,8 @@ export type SaveOutcome =
 const NOT_FOUND = 'CI001';
 const VERSION_CONFLICT = 'CI002';
 const ALREADY_EXISTS = 'CI003';
+// Postgres' own: a slug changed to one another item of the type holds.
+const UNIQUE_VIOLATION = '23505';
 
 // One transaction on the database side (supabase/migrations/…_save_content_item.sql): the row and all
 // of its relations land together or not at all. What the function does with ids, natural keys,
@@ -166,12 +173,13 @@ export async function saveContent(client: ContentClient, type: ContentType, inpu
     summary: input.summary || null,
     body_markdown: input.content,
     status: input.status,
-    published_at: input.displayDate || null,
+    // A display date may be only a year or a month; a publication date is a moment.
+    published_at: input.displayDate && isTimestamp(input.displayDate) ? input.displayDate : null,
     locale: input.lang,
     cover_image_url: input.cover || null,
     seo_title: input.seoTitle || null,
     seo_description: input.seoDescription || null,
-    extra_metadata: mergeMetadata(input.metadata, input.displayDate),
+    extra_metadata: mergeMetadata(type, input.metadata, input.displayDate),
     tags,
     images: input.images ?? [],
     links: input.links ?? [],
@@ -185,7 +193,7 @@ export async function saveContent(client: ContentClient, type: ContentType, inpu
   if (error) {
     const { code, details } = error as { code?: string; details?: string | null };
     if (code === VERSION_CONFLICT) return { ok: false, reason: 'version_conflict', currentVersion: details ?? '' };
-    if (code === ALREADY_EXISTS) return { ok: false, reason: 'already_exists' };
+    if (code === ALREADY_EXISTS || code === UNIQUE_VIOLATION) return { ok: false, reason: 'already_exists' };
     if (code === NOT_FOUND) return { ok: false, reason: 'not_found' };
   }
   if (error || !data) fail(`save ${type}`, error);

@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import { locales } from '@/i18n/routing';
 import { isAllowedImageUrl, isSafeExternalUrl, isValidSlug } from '@/lib/content-slug';
+import { isDisplayDate, isTimestamp } from '@/lib/iso-date';
 import { imageUrlsOf } from '@/lib/markdown/image-urls';
 import { saveContent, type ContentClient, type SaveExpectation, type SaveOutcome } from '@/lib/server/content-repo';
 import { contentStatusSchema, contentTypeSchema, projectLinkTypeSchema } from '@/lib/server/database.types';
@@ -25,7 +26,7 @@ const contentSchema = z.object({
   tags: z.array(z.string()),
   lang: z.string().refine((value) => (locales as readonly string[]).includes(value), 'not a supported language'),
   cover: z.string().trim().optional(),
-  displayDate: z.string().trim().optional(),
+  displayDate: z.string().trim().refine((value) => value === '' || isDisplayDate(value), 'a date: YYYY-MM-DD, with a time if wanted, or only a year or a year and month').optional(),
   seoTitle: z.string().trim().optional(),
   seoDescription: z.string().trim().optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
@@ -33,7 +34,7 @@ const contentSchema = z.object({
     storage_path: z.string().min(1),
     public_url: z.string().refine(isAllowedImageUrl, NOT_AN_IMAGE_HERE),
     alt_text: z.string().nullable().optional(),
-    captured_at: z.string().nullable().optional(),
+    captured_at: z.string().refine((value) => value === '' || isTimestamp(value), 'a date: YYYY-MM-DD, with a time if wanted').nullable().optional(),
   })).default([]),
   links: z.array(z.object({
     label: z.string().trim().min(1, 'a link needs a label'),
@@ -44,6 +45,9 @@ const contentSchema = z.object({
 }).superRefine((value, ctx) => {
   // An album's text is its summary; every other type needs a body.
   if (value.type !== 'gallery' && value.content.trim() === '') ctx.addIssue({ code: 'custom', path: ['content'], message: 'required' });
+  // The database would store either on any type; no page and no editor would ever show them again.
+  if (value.type !== 'gallery' && value.images.length) ctx.addIssue({ code: 'custom', path: ['images'], message: 'only an album has images' });
+  if (value.type !== 'project' && value.links.length) ctx.addIssue({ code: 'custom', path: ['links'], message: 'only a project has links' });
   if (value.cover && !isAllowedImageUrl(value.cover)) ctx.addIssue({ code: 'custom', path: ['cover'], message: NOT_AN_IMAGE_HERE });
   // next/image and the Content-Security-Policy admit no other origin: an image from elsewhere would be a broken page.
   const foreign = imageUrlsOf(value.content).find((url) => !isAllowedImageUrl(url));

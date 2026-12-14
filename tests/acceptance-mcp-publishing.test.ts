@@ -123,6 +123,17 @@ test('acceptance §5.2-b one item comes back with every field the editor edits, 
   assert.equal(result.version, '3');
   assert.match(result.preview_url, /^https:\/\/www\.example\.test\/admin\/content\/post\/hello\?.*preview/);
   assert.match(result.public_url, /\/posts\/hello$/);
+  // A relation comes back with what it holds, in the album's order — not merely under its name.
+  const image = (name: string, position: number) => ({ storage_path: `gallery/album/${name}.webp`, public_url: `/${name}.webp`, alt_text: name, sort_order: position, captured_at: null, created_at: '2026-01-01T00:00:00Z' });
+  const album = await callTool('get_item', { type: 'gallery', slug: 'album' }, world([item({ content_type: 'gallery', slug: 'album', gallery_images: [image('second', 1), image('first', 0)] })]).deps);
+  assert.deepEqual(album.item.images, [
+    { storage_path: 'gallery/album/first.webp', public_url: '/first.webp', alt_text: 'first', captured_at: null },
+    { storage_path: 'gallery/album/second.webp', public_url: '/second.webp', alt_text: 'second', captured_at: null },
+  ]);
+  const link = { label: 'Repo', url: 'https://example.com/repo', link_type: 'repository' };
+  const project = await callTool('get_item', { type: 'project', slug: 'tool' }, world([item({ content_type: 'project', slug: 'tool', project_links: [link] })]).deps);
+  assert.deepEqual(project.item.links, [link]);
+  assert.equal(project.public_url, undefined, 'a draft was given a public address');
 });
 
 test('acceptance §5.2-c reading an item that does not exist says so', async () => {
@@ -162,10 +173,19 @@ test('acceptance §5.3-d a new draft is insert-only: the save carries the expect
 
 test('acceptance §5.3-e submitting only the title keeps the body, tags, images and links', async () => {
   const { callTool } = await connector();
-  const w = world([item({ content_item_tags: [{ content_tags: { name: 'Travel', slug: 'travel' } }], project_links: [{ label: 'Repo', url: 'https://example.com', link_type: 'repository' }] })]);
-  await callTool('save_draft', { id: I1, version: '3', title: 'Only this' }, w.deps);
-  const saved = w.saves()[0];
-  assert.deepEqual([saved.title, saved.body_markdown, saved.tags, (saved.links as Row[]).length], ['Only this', 'one two one', ['Travel'], 1]);
+  const link = { label: 'Repo', url: 'https://example.com', link_type: 'repository' };
+  const project = world([item({ content_type: 'project', content_item_tags: [{ content_tags: { name: 'Travel', slug: 'travel' } }], project_links: [link] })]);
+  await callTool('save_draft', { id: I1, version: '3', title: 'Only this' }, project.deps);
+  const saved = project.saves()[0];
+  assert.deepEqual([saved.title, saved.body_markdown, saved.tags, saved.links], ['Only this', 'one two one', ['Travel'], [link]]);
+
+  const image = (name: string, position: number) => ({ storage_path: `gallery/hello/${name}.webp`, public_url: `/${name}.webp`, alt_text: name, sort_order: position, captured_at: '2026-01-02T03:04:05+00:00', created_at: '2026-01-01T00:00:00Z' });
+  const album = world([item({ content_type: 'gallery', gallery_images: [image('second', 5), image('first', 2)] })]);
+  await callTool('save_draft', { id: I1, version: '3', title: 'Only this' }, album.deps);
+  assert.deepEqual(album.saves()[0].images, [
+    { storage_path: 'gallery/hello/first.webp', public_url: '/first.webp', alt_text: 'first', captured_at: '2026-01-02T03:04:05+00:00', sort_order: 0 },
+    { storage_path: 'gallery/hello/second.webp', public_url: '/second.webp', alt_text: 'second', captured_at: '2026-01-02T03:04:05+00:00', sort_order: 1 },
+  ]);
 });
 
 test('acceptance §5.3-f an exact replacement must match once; zero or two matches change nothing', async () => {
@@ -179,6 +199,14 @@ test('acceptance §5.3-f an exact replacement must match once; zero or two match
   assert.deepEqual(w.saves(), []);
   await callTool('save_draft', { id: I1, version: '3', body_replace: { find: 'two', replace: '2' } }, w.deps);
   assert.equal(w.saves()[0].body_markdown, 'one 2 one');
+  // Two occurrences that share a letter are still two.
+  for (const [body, find] of [['banana', 'ana'], ['aaa', 'aa']]) {
+    const overlapping = world([item({ body_markdown: body })]);
+    const result = await callTool('save_draft', { id: I1, version: '3', body_replace: { find, replace: 'X' } }, overlapping.deps);
+    assert.deepEqual([result.ok, result.reason], [false, 'passage_not_unique'], `"${find}" in "${body}"`);
+    assert.match(result.next, /occurs 2 times/);
+    assert.deepEqual(overlapping.saves(), []);
+  }
 });
 
 test('acceptance §5.3-g one validator for both doors refuses a bad slug, a javascript: link and an image from elsewhere', async () => {
@@ -187,16 +215,32 @@ test('acceptance §5.3-g one validator for both doors refuses a bad slug, a java
   const stored = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/media/gallery/album/a.webp`;
   const good = { type: 'gallery', slug: 'album', lang: 'en', title: 'Album', content: `![a](/a.png) ![b][ref]\n\n[ref]: ${stored}`, status: 'draft', tags: [], cover: '/cover.png', images: [{ storage_path: 'gallery/album/a.webp', public_url: stored }], links: [] };
   assert.deepEqual(validateContent(good).errors, undefined);
+  const okLink = { label: 'x', url: 'https://example.com', link_type: 'other' };
   const bad: Record<string, [string, Row]> = {
     slug: ['slug', { slug: 'Not A Slug' }],
-    link: ['links', { type: 'project', links: [{ label: 'x', url: 'javascript:alert(1)', link_type: 'other' }] }],
+    link: ['links', { type: 'project', images: [], links: [{ ...okLink, url: 'javascript:alert(1)' }] }],
     cover: ['cover', { cover: 'https://elsewhere.example/c.png' }],
+    'cover on the storage host but not in its storage': ['cover', { cover: `${process.env.NEXT_PUBLIC_SUPABASE_URL}/auth/v1/health` }],
     'album image': ['images', { images: [{ storage_path: 'x', public_url: 'https://elsewhere.example/a.png' }] }],
     'body image': ['content', { content: '![a](https://elsewhere.example/a.png)' }],
     'body image by reference': ['content', { content: '![a][r]\n\n[r]: https://elsewhere.example/a.png' }],
     'protocol-relative body image': ['content', { content: '![a](//elsewhere.example/a.png)' }],
+    'images on what is not an album': ['images', { type: 'post' }],
+    'links on what is not a project': ['links', { links: [okLink] }],
+    'a display date that is no date': ['displayDate', { displayDate: 'next spring' }],
+    'a capture date that is no date': ['images', { images: [{ storage_path: 'x', public_url: stored, captured_at: '2026-02-30' }] }],
   };
-  for (const [name, [field, change]] of Object.entries(bad)) assert.deepEqual(Object.keys(validateContent({ ...good, ...change }).errors ?? {}), [field], name);
+  const { callTool, FIELDS } = await connector();
+  const toolName = Object.fromEntries(Object.entries(FIELDS).map(([tool, core]) => [core, tool])) as Record<string, string>;
+  // The same item as a tool caller words it; the status is the tool's own to set.
+  const asToolInput = (core: Row) => Object.fromEntries(Object.entries(core).filter(([field]) => field !== 'status').map(([field, value]) => [toolName[field] ?? field, value]));
+  assert.equal((await callTool('save_draft', asToolInput(good), world([]).deps)).ok, true, 'the connector refused what the validator accepts');
+  for (const [name, [field, change]] of Object.entries(bad)) {
+    assert.deepEqual(Object.keys(validateContent({ ...good, ...change }).errors ?? {}), [field], name);
+    const w = world([]);
+    const refused = await callTool('save_draft', asToolInput({ ...good, ...change }), w.deps);
+    assert.deepEqual([refused.reason, Object.keys(refused.errors ?? {}), w.saves()], ['invalid', [toolName[field]], []], `through the connector: ${name}`);
+  }
   // The admin form has no rules of its own: it decodes its fields and hands the item to the core.
   const action = read('src/app/admin/(protected)/content/actions.ts');
   assert.match(action, /publishContent\(/);
@@ -207,7 +251,9 @@ test('acceptance §5.3-i a connector save asks the database to keep existing tag
   const { callTool } = await connector();
   const w = world([item()]);
   await callTool('save_draft', { id: I1, version: '3', tags: ['travel'] }, w.deps);
-  assert.equal(w.saves()[0].keep_tag_names, true);
+  await callTool('save_draft', { type: 'post', slug: 'fresh', locale: 'en', title: 'Fresh', body: 'text', tags: ['travel'] }, w.deps);
+  await callTool('publish_change', { id: I1, version: '4', action: 'publish', tags: ['travel'] }, w.deps);
+  assert.deepEqual(w.saves().map((payload) => payload.keep_tag_names), [true, true, true], 'a change, a new item, a publication');
 });
 
 // ---------- §5.4 publish-level operations ----------
@@ -227,6 +273,10 @@ test('acceptance §5.4-d a publish-level call with a stale version is refused an
   }
   assert.equal((await callTool('publish_change', { id: I1, version: '3', action: 'publish' }, w.deps)).ok, false, 'publishing what is already published');
   assert.deepEqual([w.saves(), w.invalidated], [[], []]);
+  const draft = world([item()]);
+  const stale = await callTool('publish_change', { id: I1, version: '2', action: 'publish' }, draft.deps);
+  assert.deepEqual([stale.ok, stale.reason, stale.current_version], [false, 'version_conflict', '3'], 'publish');
+  assert.deepEqual([draft.saves(), draft.invalidated], [[], []]);
 });
 
 test('acceptance §5.4-e when the refresh request throws, the result still says saved and names the delay', async () => {
@@ -250,12 +300,21 @@ const storageOf = (count: number) => ({
 
 test('acceptance §5.5-b/-e an uploaded image is read back with its address and a thumbnail, and no item is written', async () => {
   const { callTool } = await connector();
-  const w = world([item()], { storage: storageOf(1) });
+  const w = world([item()], { storage: storageOf(3) });
+  const before = JSON.stringify(w.db.rows('content_items'));
   const result = await callTool('list_uploads', { type: 'post', slug: 'hello' }, w.deps);
   assert.match(result.images[0].url, /\/media\/post\/hello\/img-00\.webp$/);
   assert.ok(result.images[0].name && result.images[0].uploaded_at);
-  assert.equal(result.thumbnails.length, 1);
-  assert.deepEqual(w.saves(), []);
+  // One picture per image, each the picture of the image at its own place in the list.
+  assert.deepEqual(result.thumbnails.map((picture: { data: string }) => Buffer.from(picture.data, 'base64').toString()), result.images.map((image: Row) => image.path));
+  assert.deepEqual([w.saves(), JSON.stringify(w.db.rows('content_items'))], [[], before], 'reading uploads back changed an item');
+
+  // One picture that cannot be made: no pictures at all, so none is taken for another's; the list still comes.
+  const broken = { ...storageOf(3), thumbnail: async (path: string) => { if (path.endsWith('img-01.webp')) throw new Error('unreadable'); return { mimeType: 'image/jpeg', data: '' }; } };
+  const partial = await callTool('list_uploads', { type: 'post', slug: 'hello' }, world([], { storage: broken }).deps);
+  assert.deepEqual([partial.ok, partial.reason, partial.failed, partial.thumbnails, partial.images.length], [false, 'thumbnails_failed', ['img-01.webp'], undefined, 3]);
+  const down = await callTool('list_uploads', { type: 'post', slug: 'hello' }, world([], { storage: { ...storageOf(1), list: async () => { throw new Error('storage down'); } } }).deps);
+  assert.deepEqual([down.ok, down.reason], [false, 'storage_unavailable']);
   assert.match((await callTool('get_upload_link', { type: 'post', slug: 'hello' }, w.deps)).url, /\/admin\/upload\/post\/hello$/);
   assert.equal((await callTool('get_upload_link', { type: 'post', slug: 'Not A Slug' }, w.deps)).ok, false);
 });
@@ -267,6 +326,11 @@ test('acceptance §5.5-g one image more than a page holds is still reached by fo
   assert.equal(first.images.length, UPLOADS_PAGE_SIZE);
   const second = await callTool('list_uploads', { type: 'post', slug: 'hello', cursor: first.next_cursor }, w.deps);
   assert.deepEqual([second.images.length, second.next_cursor], [1, undefined]);
+  // The last one, not an earlier one again.
+  const names = [...first.images, ...second.images].map((image: Row) => image.name);
+  assert.deepEqual(names, Array.from({ length: UPLOADS_PAGE_SIZE + 1 }, (_, i) => `img-${String(i).padStart(2, '0')}.webp`));
+  // Whatever offset the tool can hand out, it takes back.
+  assert.equal((await callTool('list_uploads', { type: 'post', slug: 'hello', cursor: '1000000' }, w.deps)).ok, true);
 });
 
 // ---------- §5.6 switch and trace ----------
@@ -300,13 +364,28 @@ test('acceptance §5.6-c / §6-a an accepted and a refused write each leave one 
   await callTool('save_draft', { id: I1, version: '3', body: 'SECRET-BODY' }, w.deps);
   await callTool('save_draft', { id: I1, version: '1', body: 'SECRET-BODY' }, w.deps);
   await callTool('list_items', {}, w.deps);
-  assert.equal(w.lines.length, 2, 'one line per write call, none for a read');
+  // What a caller mistakenly puts where a slug or a type goes — a sentence, a pasted token — is not written down.
+  await callTool('save_draft', { type: 'post', slug: 'eyJhbGciOi.SECRET-TOKEN', locale: 'en', title: 'T', body: 'SECRET-BODY' }, w.deps);
+  await callTool('save_draft', { type: 'SECRET-TYPE', slug: 'a SECRET sentence, not a slug', locale: 'en', title: 'T' }, w.deps);
+  assert.equal(w.lines.length, 4, 'one line per write call, none for a read');
   for (const line of w.lines) {
     const entry = JSON.parse(line);
     assert.deepEqual(Object.keys(entry).sort(), ['result', 'slug', 'time', 'tool', 'type']);
-    assert.doesNotMatch(line, /SECRET-BODY|Bearer|eyJ/);
+    assert.ok(Math.abs(Date.parse(entry.time) - Date.now()) < 60_000, `not the time of the call: ${entry.time}`);
+    assert.doesNotMatch(line, /SECRET|Bearer|eyJ/);
   }
-  assert.deepEqual(w.lines.map((line) => JSON.parse(line).result), ['saved', 'version_conflict']);
+  assert.deepEqual(w.lines.map((line) => { const { tool, type, slug, result } = JSON.parse(line); return [tool, type, slug, result]; }), [
+    ['save_draft', 'post', 'hello', 'saved'], ['save_draft', 'post', 'hello', 'version_conflict'],
+    ['save_draft', 'post', null, 'invalid'], ['save_draft', null, null, 'invalid_input'],
+  ]);
+});
+
+test('acceptance §5.6-c the write calls of a request are found by name, whatever else the body holds', async () => {
+  const { tracedCalls } = await connector();
+  const call = (name: unknown, input?: unknown) => ({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: input } });
+  assert.deepEqual(tracedCalls(JSON.stringify(call('save_draft', { slug: 'a' }))), [{ name: 'save_draft', input: { slug: 'a' } }]);
+  assert.deepEqual(tracedCalls(JSON.stringify([call('publish_change', 'not an object'), call('list_items', {}), call('get_upload_link', {}), call('constructor', {}), call(7)])), [{ name: 'publish_change', input: {} }]);
+  for (const body of ['', 'not json', 'null', '[null, 3]', JSON.stringify({ method: 'tools/list' }), JSON.stringify({ method: 'tools/call' }), JSON.stringify({ method: 'tools/call', params: null })]) assert.deepEqual(tracedCalls(body), [], body);
 });
 
 test('acceptance §5.6-d the runbook covers adding the connector, stopping one client, the switch, a leak and the ask-every-time setting', () => {

@@ -87,12 +87,39 @@ test('publish, update and unpublish save the status they name and ask for the ty
   const updated = await callTool('publish_change', { id: ID, version: published.version, action: 'update', slug: 'tool-2' }, w.deps);
   assert.deepEqual([updated.result, updated.slug, updated.public_url], ['updated', 'tool-2', 'https://www.example.test/projects/tool-2']);
   const unpublished = await callTool('publish_change', { id: ID, version: updated.version, action: 'unpublish' }, w.deps);
-  assert.deepEqual([unpublished.result, unpublished.status, unpublished.public_url], ['unpublished', 'draft', undefined]);
+  // The address is in every publish-level result (REQ §5.4 rule 7); after an unpublish it is the one that now answers not found.
+  assert.deepEqual([unpublished.result, unpublished.status, unpublished.public_url], ['unpublished', 'draft', 'https://www.example.test/projects/tool-2']);
   assert.deepEqual(w.saved().map((payload) => payload.status), ['published', 'published', 'draft']);
   assert.deepEqual(w.invalidated, ['projects', 'projects', 'projects']);
   assert.deepEqual(w.lines.map((line) => [line.tool, line.type, line.slug, line.result]), [
     ['publish_change', 'project', 'tool', 'published'], ['publish_change', 'project', 'tool-2', 'updated'], ['publish_change', 'project', 'tool-2', 'unpublished'],
   ]);
+});
+
+test('a field name the tool does not know is refused, never dropped: the item is not saved without it', async () => {
+  const w = world([row({ status: 'published', published_at: '2026-01-01T00:00:00+00:00' })]);
+  const misspelt = await callTool('publish_change', { id: ID, version: '7', action: 'update', titel: 'New title' }, w.deps);
+  assert.deepEqual([misspelt.ok, misspelt.reason], [false, 'invalid_input']);
+  assert.match(JSON.stringify(misspelt.errors), /titel/);
+  // "unpublish takes no fields" cannot be passed by a field that is merely misspelt.
+  assert.equal((await callTool('publish_change', { id: ID, version: '7', action: 'unpublish', titel: 'x' }, w.deps)).reason, 'invalid_input');
+  const nested = await callTool('save_draft', { type: 'gallery', slug: 'album', locale: 'en', title: 'A', images: [{ storage_path: 'gallery/album/a.webp', public_url: '/a.webp', alt_txt: 'A' }] }, w.deps);
+  assert.deepEqual([nested.ok, nested.reason], [false, 'invalid_input']);
+  assert.deepEqual([w.saved(), w.invalidated], [[], []]);
+});
+
+test('two images at one position keep the order the public album shows them in', async () => {
+  const image = (name: string, uploaded: string) => ({ storage_path: `gallery/a/${name}.webp`, public_url: `/${name}.webp`, alt_text: null, sort_order: 0, captured_at: null, created_at: uploaded });
+  const w = world([row({ content_type: 'gallery', project_links: [], gallery_images: [image('later', '2026-01-02T00:00:00Z'), image('earlier', '2026-01-01T00:00:00Z')] })]);
+  await callTool('save_draft', { id: ID, version: '7', title: 'Renamed' }, w.deps);
+  assert.deepEqual((w.saved()[0].images as Row[]).map((entry) => [entry.public_url, entry.sort_order]), [['/earlier.webp', 0], ['/later.webp', 1]]);
+});
+
+test('changing a slug to one another item holds is answered, not thrown', async () => {
+  const w = world([row()], { writeClient: async () => ({ rpc: async () => ({ data: null, error: { code: '23505', details: null, message: 'duplicate key value violates unique constraint' } }) }) as never });
+  const result = await callTool('save_draft', { id: ID, version: '7', slug: 'taken' }, w.deps);
+  assert.deepEqual([result.ok, result.reason], [false, 'already_exists']);
+  assert.deepEqual(w.lines.map((line) => line.result), ['already_exists']);
 });
 
 test('a draft save asks for nothing to be rebuilt: nothing public changed', async () => {

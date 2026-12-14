@@ -59,3 +59,32 @@ test('saveContent is one call to the transactional function, carrying the type, 
   assert.equal(payload.published_at, null, 'no display date, so the function decides the publication date');
   assert.equal(db.rows('content_items').find((r) => r.slug === 'n')?.content_type, 'note');
 });
+
+test('a project\'s links live in the link table alone: the two metadata keys that once held them are not carried on', async () => {
+  const save = async (type: 'project' | 'post') => {
+    const db = fakeSupabase();
+    await saveContent(asClient(db), type, { slug: 's', title: 'T', content: 'b', tags: [], lang: 'en', status: 'draft', metadata: { repo: 'https://old.example/repo', demo: 'https://old.example/demo', star: 3 } });
+    return (db.rpcCalls('save_content_item')[0].args as { payload: { extra_metadata: unknown } }).payload.extra_metadata;
+  };
+  assert.deepEqual(await save('project'), { star: 3 });
+  assert.deepEqual(await save('post'), { repo: 'https://old.example/repo', demo: 'https://old.example/demo', star: 3 }, 'another type\'s keys of the same name are not this rule\'s');
+});
+
+test('a display date becomes the publication date only when it is a whole date; a year or a month stays what the page shows', async () => {
+  const sent = async (displayDate: string) => {
+    const db = fakeSupabase();
+    await saveContent(asClient(db), 'post', { slug: 's', title: 'T', content: 'b', tags: [], lang: 'en', status: 'published', displayDate });
+    const { published_at, extra_metadata } = (db.rpcCalls('save_content_item')[0].args as { payload: Record<string, unknown> }).payload;
+    return [published_at, extra_metadata];
+  };
+  assert.deepEqual(await sent('2026-03-04T05:06'), ['2026-03-04T05:06', { displayDate: '2026-03-04T05:06' }]);
+  assert.deepEqual(await sent('2026-03'), [null, { displayDate: '2026-03' }]);
+  assert.deepEqual(await sent(''), [null, {}]);
+});
+
+test('a unique violation the save function did not name is still an outcome: the slug is taken', async () => {
+  const client = { rpc: async () => ({ data: null, error: { code: '23505', details: null, message: 'duplicate key' } }) } as unknown as ContentClient;
+  assert.deepEqual(await saveContent(client, 'post', { slug: 'taken', title: 'T', content: 'b', tags: [], lang: 'en', status: 'draft' }), { ok: false, reason: 'already_exists' });
+  const broken = { rpc: async () => ({ data: null, error: { code: '08006', details: null, message: 'connection failure' } }) } as unknown as ContentClient;
+  await assert.rejects(saveContent(broken, 'post', { slug: 's', title: 'T', content: 'b', tags: [], lang: 'en', status: 'draft' }), /connection failure/);
+});

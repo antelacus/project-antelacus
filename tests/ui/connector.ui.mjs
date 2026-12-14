@@ -93,9 +93,12 @@ test('acceptance mcp-publishing §5.4-a/-b each type: draft → publish → reti
     let { id, version } = saved;
     ({ version } = await change({ id, version, action: 'publish' }));
     await shows(list, new RegExp(`First ${slug}`), `${type}: published but not listed`);
+    // Read now, so the page is in the cache: the retitled visit below then proves the cache was refreshed.
+    await shows(`${list}/${slug}`, new RegExp(`First ${slug}`), `${type}: published but its own page does not show it`);
     const firstPublished = (await mcp.call('get_item', { type, slug })).item.published_at;
     ({ version } = await change({ id, version, action: 'update', title: `Second ${slug}` }));
     await shows(`${list}/${slug}`, new RegExp(`Second ${slug}`), `${type}: the new title is not on the next visit`);
+    await shows(list, new RegExp(`Second ${slug}`), `${type}: the new title is not in the list`);
     ({ version } = await change({ id, version, action: 'unpublish' }));
     assert.doesNotMatch(await anonymousHtml(list), new RegExp(slug), `${type}: unpublished but still listed`);
     assert.equal((await fetch(`${mcp.base}${list}/${slug}`)).status, 404);

@@ -99,7 +99,7 @@ export const TOOLS: Record<string, Tool> = {
   list_items: tool({
     kind: 'read',
     description: 'List the site\'s content items, drafts and published alike, optionally only one type or one status. Each entry has its id, type, slug, language, title, status and last-modified time; read one with get_item.',
-    input: z.object({ type: contentTypeSchema.optional(), status: contentStatusSchema.optional() }),
+    input: z.strictObject({ type: contentTypeSchema.optional(), status: contentStatusSchema.optional() }),
     async run({ type, status }, { readClient }) {
       const types = type ? [type] : (Object.keys(CONTENT_TYPES) as ContentType[]);
       const lists = await Promise.all(types.map(async (each) => (await listAdminSummaries(readClient, each)).map((row) => ({ id: row.id, type: each, slug: row.slug, locale: row.locale, title: row.title, status: row.status, updated_at: row.updated_at }))));
@@ -109,7 +109,7 @@ export const TOOLS: Record<string, Tool> = {
   get_item: tool({
     kind: 'read',
     description: 'Read one content item in full: every editable field, its id, its status, and the version to send back with any change. preview_url opens it in the site\'s admin; a published item also has its public_url.',
-    input: z.object({ type: contentTypeSchema, slug: z.string() }),
+    input: z.strictObject({ type: contentTypeSchema, slug: z.string() }),
     async run({ type, slug }, { readClient, origin }) {
       const row = await getAdminRow(readClient, type, slug);
       if (!row) return { ok: false, reason: 'not_found', next: `There is no ${type} with the slug "${slug}". list_items shows what exists.` };
@@ -125,7 +125,7 @@ export const TOOLS: Record<string, Tool> = {
   list_tags: tool({
     kind: 'read',
     description: 'List every tag the site already uses, so an existing one can be reused instead of a near-duplicate.',
-    input: z.object({}),
+    input: z.strictObject({}),
     async run(_input, { readClient }) {
       return { ok: true, tags: await listTags(readClient) };
     },
@@ -134,7 +134,7 @@ export const TOOLS: Record<string, Tool> = {
     kind: 'write',
     traced: true,
     description: 'Create a draft, or change one. Nothing this tool saves is public. To create: type, slug, locale, title and the other fields. To change: id and version from get_item, and only the fields to change — the rest stay as they are. It refuses an item that is already published: that is publish_change.',
-    input: z.object({
+    input: z.strictObject({
       type: contentTypeSchema.optional().describe('For a new item.'),
       id: z.string().uuid().optional().describe('For a change: the item\'s id from get_item.'),
       version: z.string().optional().describe('For a change: the version get_item returned.'),
@@ -164,8 +164,8 @@ export const TOOLS: Record<string, Tool> = {
   publish_change: tool({
     kind: 'write',
     traced: true,
-    description: 'Change what the public sees, at once: "publish" a draft, "update" a published item (any field, its slug included), or "unpublish" it back to a draft. Takes id and version from get_item, the action, and — except for unpublish — the fields to change. Nothing is ever deleted.',
-    input: z.object({
+    description: 'Change what the public sees, at once: "publish" a draft, "update" a published item (any field, its slug included), or "unpublish" it back to a draft. Takes id and version from get_item, the action, and — except for unpublish — the fields to change. The result carries the item\'s public address; after an unpublish that address answers not found. Nothing is ever deleted.',
+    input: z.strictObject({
       id: z.string().uuid().describe('The item\'s id from get_item.'),
       version: z.string().describe('The version get_item returned.'),
       action: z.enum(['publish', 'update', 'unpublish']),
@@ -196,7 +196,7 @@ export const TOOLS: Record<string, Tool> = {
       }
       return {
         ...result,
-        ...(result.status === 'published' ? { public_url: publicUrl(deps.origin, row.content_type, String(result.slug)) } : {}),
+        public_url: publicUrl(deps.origin, row.content_type, String(result.slug)),
         refresh_requested: asked,
         ...(asked ? {} : { message: 'Saved. The refresh of the public pages could not be requested: they may show the previous version for up to about an hour.' }),
       };
@@ -205,30 +205,40 @@ export const TOOLS: Record<string, Tool> = {
   get_upload_link: tool({
     kind: 'write',
     description: 'Get the address of the page where the site owner uploads images for an item. Decide the item\'s slug first — it names the folder; the item need not exist yet. Give the address to the owner: they open it signed in to the admin, choose the images, and say when they are done. Then call list_uploads. Uploading changes no item.',
-    input: z.object({ type: contentTypeSchema, slug: z.string() }),
+    input: z.strictObject({ type: contentTypeSchema, slug: z.string() }),
     async run({ type, slug }, { origin }) {
       return isValidSlug(slug) ? { ok: true, url: `${origin}/admin/upload/${type}/${slug}` } : BAD_SLUG;
     },
   }),
   list_uploads: tool({
     kind: 'write',
-    description: 'List the images uploaded for an item, oldest first: each with its address (url), storage path, file name and upload time, followed by one small picture per image in the same order, to tell them apart. Use url as a cover or in the body (![alt](url)); a gallery image takes public_url = url and storage_path = path. When next_cursor is present there are more: call again with it.',
-    input: z.object({ type: contentTypeSchema, slug: z.string(), cursor: z.string().regex(/^\d{1,6}$/).optional() }),
+    description: 'List the images uploaded for an item, oldest first: each with its address (url), storage path, file name and upload time, followed by one small picture per image in the same order, to tell them apart. Use url as a cover or in the body (![alt](url)); a gallery image takes public_url = url and storage_path = path. When next_cursor is present there are more: call again with it. If a picture cannot be made the call fails and sends no pictures at all, so none can be taken for another; the list is still in the result.',
+    // Fifteen digits: every offset the tool can hand out is one it takes back.
+    input: z.strictObject({ type: contentTypeSchema, slug: z.string(), cursor: z.string().regex(/^\d{1,15}$/).optional() }),
     async run({ type, slug, cursor }, { storage }) {
       if (!isValidSlug(slug)) return BAD_SLUG;
       const folder = `${type}/${slug}`;
       const offset = Number(cursor ?? 0);
       // One more than a page holds, to know whether there is a next page.
-      const found = await storage.list(folder, { limit: UPLOADS_PAGE_SIZE + 1, offset });
+      let found: Awaited<ReturnType<MediaStorage['list']>>;
+      try {
+        found = await storage.list(folder, { limit: UPLOADS_PAGE_SIZE + 1, offset });
+      } catch {
+        return { ok: false, reason: 'storage_unavailable', next: 'The uploads could not be listed. Call again shortly.' };
+      }
       const page = found.slice(0, UPLOADS_PAGE_SIZE);
-      // A picture that cannot be made (a format the resizer does not read, a fetch that fails) costs that picture only.
       const pictures = await Promise.all(page.map((entry) => storage.thumbnail(`${folder}/${entry.name}`).catch(() => null)));
-      return {
-        ok: true,
-        images: page.map((entry, index) => ({ url: storage.publicUrl(`${folder}/${entry.name}`), path: `${folder}/${entry.name}`, name: entry.name, uploaded_at: entry.created_at, thumbnail: pictures[index] !== null })),
-        thumbnails: pictures.filter((picture) => picture !== null),
+      const listing = {
+        images: page.map((entry) => ({ url: storage.publicUrl(`${folder}/${entry.name}`), path: `${folder}/${entry.name}`, name: entry.name, uploaded_at: entry.created_at })),
         ...(found.length > UPLOADS_PAGE_SIZE ? { next_cursor: String(offset + UPLOADS_PAGE_SIZE) } : {}),
       };
+      // The pictures are told apart by their order alone, so one missing would shift every later one onto
+      // the wrong file. All of them or none: the list is sent either way, so one unreadable file blocks nothing.
+      const failed = page.filter((_, index) => pictures[index] === null).map((entry) => entry.name);
+      if (failed.length) {
+        return { ok: false, reason: 'thumbnails_failed', failed, ...listing, next: 'No pictures were sent, because one could not be made for the files in `failed`. Call again; if the same files fail again, go by file name and upload time and ask the owner which image is which, or to upload those files again.' };
+      }
+      return { ok: true, ...listing, thumbnails: pictures };
     },
   }),
 };
@@ -249,12 +259,44 @@ async function dispatch(name: string, input: unknown, deps: ToolDeps): Promise<T
   return TOOLS[name].run(parsed.data, deps);
 }
 
-// A short string a caller sent or the database held, or nothing: never a body, never a token.
-const brief = (value: unknown) => (typeof value === 'string' && value.length <= 120 ? value : null);
+/**
+ * The one line a write call leaves. A caller's words reach it only as a content type or a well-formed slug:
+ * anything else a caller put in those fields — a sentence, a pasted token — is left out, not shortened.
+ */
+export function traceLine(tool: string, about: { type?: unknown; slug?: unknown }, result: string): string {
+  return JSON.stringify({
+    time: new Date().toISOString(),
+    tool,
+    type: contentTypeSchema.safeParse(about.type).success ? about.type : null,
+    slug: typeof about.slug === 'string' && isValidSlug(about.slug) ? about.slug : null,
+    result,
+  });
+}
+
+/**
+ * The write calls a request body asks for, by tool name. The route needs them for the calls that never reach
+ * a tool — refused by the protocol layer for their shape, or not offered at this switch position — which
+ * leave their line there (REQ §5.6 rule 3).
+ */
+export function tracedCalls(body: string): { name: string; input: Record<string, unknown> }[] {
+  let sent: unknown;
+  try {
+    sent = JSON.parse(body);
+  } catch {
+    return [];
+  }
+  return (Array.isArray(sent) ? sent : [sent]).flatMap((message) => {
+    const { method, params } = (message ?? {}) as { method?: unknown; params?: { name?: unknown; arguments?: unknown } | null };
+    const name = params?.name;
+    if (method !== 'tools/call' || typeof name !== 'string' || !Object.hasOwn(TOOLS, name) || !TOOLS[name].traced) return [];
+    const input = params?.arguments;
+    return [{ name, input: input && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>) : {} }];
+  });
+}
 
 /** One call. A refusal is a result the model can read and act on, never a thrown error. */
 export async function callTool(name: string, input: unknown, deps: ToolDeps): Promise<ToolResult> {
-  if (!TOOLS[name]?.traced) return dispatch(name, input, deps);
+  if (!Object.hasOwn(TOOLS, name) || !TOOLS[name].traced) return dispatch(name, input, deps);
 
   // The one place a write call ends, accepted, refused or failed — and so the one place its line is written.
   let result: ToolResult | undefined;
@@ -263,12 +305,6 @@ export async function callTool(name: string, input: unknown, deps: ToolDeps): Pr
     return result;
   } finally {
     const sent = (input ?? {}) as Record<string, unknown>;
-    deps.log(JSON.stringify({
-      time: new Date().toISOString(),
-      tool: name,
-      type: brief(result?.type ?? sent.type),
-      slug: brief(result?.slug ?? sent.slug),
-      result: !result ? 'error' : result.ok ? brief(result.result) : result.reason,
-    }));
+    deps.log(traceLine(name, { type: result?.type ?? sent.type, slug: result?.slug ?? sent.slug }, !result ? 'error' : result.ok ? String(result.result) : result.reason));
   }
 }

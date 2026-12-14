@@ -72,6 +72,11 @@ status=$?
 set -e
 check "a failing relation fails the call" "1" "$( [[ $status -ne 0 ]] && echo 1 || echo 0 )"
 check "and leaves no parent row behind" "0" "$(psql -c "select count(*) from public.content_items where slug='broken'")"
+# The same on an edit: the links are written last, so by then the row, its tags and its images have all been replaced.
+kid=$(save '{"content_type":"project","slug":"kept","title":"K","body_markdown":"stored body","locale":"en","status":"draft","tags":["kept-tag"],"links":[{"label":"Repo","url":"https://github.com/kept","link_type":"repository"}]}')
+check "§5.3-h an edit whose link the database refuses fails the call" "1" "$( psql -c "select public.save_content_item('{\"content_type\":\"project\",\"id\":\"$kid\",\"slug\":\"kept\",\"title\":\"K2\",\"body_markdown\":\"new body\",\"locale\":\"en\",\"status\":\"draft\",\"tags\":[\"new-tag\"],\"links\":[{\"label\":\"x\",\"url\":\"https://x\",\"link_type\":\"no-such-type\"}]}'::jsonb);" >/dev/null 2>&1 && echo 0 || echo 1 )"
+check "§5.3-h and leaves the stored title, body, tags and links as they were" "K|stored body|kept-tag|https://github.com/kept" "$(psql -c "select title||'|'||body_markdown||'|'||(select string_agg(t.name, ',') from public.content_item_tags j join public.content_tags t on t.id = j.tag_id where j.content_item_id = c.id)||'|'||(select string_agg(url, ',') from public.project_links where content_item_id = c.id) from public.content_items c where id='$kid'")"
+check "§5.3-h a tag the failed edit would have coined does not exist" "0" "$(psql -c "select count(*) from public.content_tags where slug='new-tag'")"
 
 check "slug unique per type across locales" "1" "$( psql -c "insert into public.content_items (content_type, slug, title, body_markdown, locale) values ('note','renamed','x','','fr');" >/dev/null 2>&1 && echo 0 || echo 1 )"
 check "anon cannot call the function" "1" "$( psql -c "set role anon; select public.save_content_item('{}'::jsonb);" >/dev/null 2>&1 && echo 0 || echo 1 )"

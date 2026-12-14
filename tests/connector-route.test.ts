@@ -58,7 +58,12 @@ test('the connector\'s address', async (t) => {
   process.env.CONNECTOR_URL = ADDRESS;
   const { POST, GET } = await import('../src/app/api/mcp/route');
   const metadata = await import('../src/app/.well-known/oauth-protected-resource/api/mcp/route');
-  t.beforeEach(() => { mode = [{ mode: 'read' }]; authUp = true; dataRequests = []; });
+  // Everything the route writes to the container's log, for the whole run and for the subtest at hand.
+  const everything: string[] = [];
+  let logged: string[] = [];
+  for (const stream of ['log', 'error', 'warn', 'info'] as const) t.mock.method(console, stream, (...words: unknown[]) => { const line = words.map(String).join(' '); everything.push(line); logged.push(line); });
+  const traces = () => logged.filter((line) => line.startsWith('[connector] {')).map((line) => { const { tool, type, slug, result } = JSON.parse(line.slice('[connector] '.length)); return [tool, type, slug, result]; });
+  t.beforeEach(() => { mode = [{ mode: 'read' }]; authUp = true; dataRequests = []; logged = []; });
 
   await t.test('without a token, or with one Auth does not know: 401, where to authorise, and nothing else', async () => {
     for (const token of [null, 'not-a-token', UNKNOWN]) {
@@ -127,14 +132,59 @@ test('the connector\'s address', async (t) => {
     assert.match((await reply(answered)).result?.content?.[0]?.text ?? '', /lakes/);
   });
 
-  await t.test('a write tool is not there to call while the switch stands at read', async () => {
-    const res = await reply(await POST(request(CONNECTOR, rpc('tools/call', { name: 'save_draft', arguments: {} }))));
-    assert.ok(res.error || res.result?.isError, 'save_draft was callable');
+  const ITEM = '00000000-0000-4000-8000-000000000001';
+  const WRITES: [string, Record<string, unknown>][] = [
+    ['save_draft', { id: ITEM, version: '3', title: 'x' }], ['publish_change', { id: ITEM, version: '3', action: 'publish' }],
+    ['get_upload_link', { type: 'post', slug: 'hello' }], ['list_uploads', { type: 'post', slug: 'hello' }],
+  ];
+
+  await t.test('no write tool is there to call while the switch stands at read, however well-formed the call', async () => {
+    for (const [name, input] of WRITES) {
+      const res = await reply(await POST(request(CONNECTOR, rpc('tools/call', { name, arguments: input }))));
+      assert.ok(res.error || res.result?.isError, `${name} was callable`);
+    }
+    assert.deepEqual([...new Set(dataRequests.map((entry) => entry.path))], ['/rest/v1/connector_state'], 'a refused write reached the database');
+    // The two that change content leave their line though no tool ran (REQ §5.6 rule 3).
+    assert.deepEqual(traces(), [['save_draft', null, null, 'not_available'], ['publish_change', null, null, 'not_available']]);
+  });
+
+  await t.test('a write call the protocol layer refuses for its shape leaves its line too, with nothing of what was sent but a type and a slug', async () => {
+    mode = [{ mode: 'full' }];
+    const refused = await reply(await POST(request(CONNECTOR, rpc('tools/call', { name: 'save_draft', arguments: { type: 'post', slug: 'hello', titel: 'SECRET-BODY' } }))));
+    assert.ok(refused.error || refused.result?.isError, 'a misspelt field was accepted');
+    await POST(request(CONNECTOR, rpc('tools/call', { name: 'publish_change', arguments: { id: 'SECRET-ID', version: '1', action: 'publish', slug: 'a SECRET sentence' } })));
+    assert.deepEqual(traces(), [['save_draft', 'post', 'hello', 'invalid_input'], ['publish_change', null, null, 'invalid_input']]);
+    assert.doesNotMatch(logged.join('\n'), /SECRET/);
+  });
+
+  await t.test('a write call that reaches its tool leaves one line, not two; a read leaves none', async () => {
+    mode = [{ mode: 'full' }];
+    const answered = await reply(await POST(request(CONNECTOR, rpc('tools/call', { name: 'save_draft', arguments: { title: 'neither a new item nor a change' } }))));
+    assert.equal(JSON.parse(answered.result?.content?.[0].text ?? '{}').reason, 'invalid_input');
+    await POST(request(CONNECTOR, rpc('tools/call', { name: 'list_tags', arguments: {} })));
+    await POST(request(CONNECTOR, rpc('tools/list')));
+    assert.deepEqual(traces(), [['save_draft', null, null, 'invalid_input']]);
+  });
+
+  await t.test('a write call that arrives while the connector is switched off leaves its line', async () => {
+    mode = [{ mode: 'off' }];
+    assert.equal((await POST(request(CONNECTOR, rpc('tools/call', { name: 'publish_change', arguments: { id: ITEM, version: '3', action: 'unpublish' } })))).status, 503);
+    assert.deepEqual(traces(), [['publish_change', null, null, 'connector_off']]);
+  });
+
+  await t.test('a caller that is not the connector account leaves no line: nothing it sends is read', async () => {
+    for (const token of [null, UNKNOWN, ADMIN]) await POST(request(token, rpc('tools/call', { name: 'save_draft', arguments: { type: 'post', slug: 'hello' } })));
+    assert.deepEqual(traces(), []);
   });
 
   await t.test('the session operations of the protocol are not offered, and still ask for the token first', async () => {
     assert.equal((await GET(request(null, '', 'GET'))).status, 401);
     assert.equal((await GET(request(CONNECTOR, '', 'GET'))).status, 405);
+  });
+
+  await t.test('no token and no authorization header was written to the log by anything above', () => {
+    assert.ok(everything.length > 0, 'nothing was captured — the check below would prove nothing');
+    assert.doesNotMatch(everything.join('\n'), new RegExp([CONNECTOR, ADMIN, UNKNOWN, 'Bearer', 'not-a-token'].join('|')));
   });
 
   await t.test('where no address is configured there is no connector', async () => {

@@ -43,3 +43,11 @@ test('acceptance §5.11-a an album with no images has no cover and a count of ze
   assert.equal(withCover.coverImage, 'https://cdn/c.jpg');
   assert.equal(withCover.photos[0].filename, '1.jpg');
 });
+
+test('a project shows the links of its link table and nothing else: links cleared stay cleared', () => {
+  const legacy = { ...bare, extra_metadata: { repo: 'https://old.example/repo', demo: 'https://old.example/demo' } };
+  const cleared = mapProjectRecordToProjectMeta({ ...legacy, project_links: [] });
+  assert.deepEqual([cleared.repo, cleared.demo], ['', undefined]);
+  const linked = mapProjectRecordToProjectMeta({ ...legacy, project_links: [{ label: 'Demo', url: 'https://new.example/demo', link_type: 'demo' }] });
+  assert.deepEqual([linked.repo, linked.demo], ['', 'https://new.example/demo']);
+});

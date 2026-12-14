@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { locales } from '@/i18n/routing';
 import { stringMetadata } from '@/lib/content-row';
 import { CONTENT_TYPES } from '@/lib/content-types';
+import { byAlbumOrder } from '@/lib/photo-types';
 import type { AnyRow } from '@/lib/server/content-repo';
 import { projectLinkTypeSchema, type ContentStatus, type ContentType } from '@/lib/server/database.types';
 
@@ -18,8 +19,8 @@ export const FIELDS = {
 } as const;
 export const EDITABLE_FIELDS = Object.keys(FIELDS) as (keyof typeof FIELDS)[];
 
-const image = z.object({ storage_path: z.string(), public_url: z.string(), alt_text: z.string().nullable().optional(), captured_at: z.string().nullable().optional() });
-const link = z.object({ label: z.string(), url: z.string(), link_type: projectLinkTypeSchema });
+const image = z.strictObject({ storage_path: z.string(), public_url: z.string(), alt_text: z.string().nullable().optional(), captured_at: z.string().nullable().optional() });
+const link = z.strictObject({ label: z.string(), url: z.string(), link_type: projectLinkTypeSchema });
 const clearable = (what: string) => z.string().nullable().optional().describe(`${what} null clears it.`);
 
 // What a write may carry. Only the shape is checked here: what a value may be is the publishing core's to
@@ -30,7 +31,7 @@ export const changesShape = {
   locale: z.string().optional().describe(`The language the item is written in: one of ${locales.join(', ')}.`),
   summary: clearable('One or two sentences shown in lists.'),
   body: z.string().optional().describe('The whole body, in Markdown. Give this or body_replace, never both.'),
-  body_replace: z.object({ find: z.string().min(1), replace: z.string() }).optional()
+  body_replace: z.strictObject({ find: z.string().min(1), replace: z.string() }).optional()
     .describe('Change one passage and keep the rest: `find` is matched literally and must occur exactly once in the stored body.'),
   tags: z.array(z.string()).optional().describe('The complete list of tag names; replaces the current list. list_tags shows the names already in use.'),
   cover: clearable('Cover image: a path on this site or an address from list_uploads.'),
@@ -53,7 +54,7 @@ export const emptyFields = (): ItemFields => ({
 });
 
 type RelationRows = {
-  gallery_images?: { storage_path: string; public_url: string; alt_text: string | null; sort_order: number; captured_at: string | null }[] | null;
+  gallery_images?: { storage_path: string; public_url: string; alt_text: string | null; sort_order: number; captured_at: string | null; created_at: string }[] | null;
   project_links?: { label: string; url: string; link_type: z.infer<typeof projectLinkTypeSchema> }[] | null;
 };
 
@@ -70,7 +71,8 @@ export function fieldsOf(row: Omit<AnyRow, 'content_type'>): ItemFields {
     display_date: stringMetadata(row.extra_metadata, 'displayDate') ?? null,
     seo_title: row.seo_title ?? null,
     seo_description: row.seo_description ?? null,
-    images: [...(relations.gallery_images ?? [])].sort((a, b) => a.sort_order - b.sort_order).map(({ storage_path, public_url, alt_text, captured_at }) => ({ storage_path, public_url, alt_text, captured_at })),
+    // The order the public album shows, ties included: a save fixes every position, so a different order here would move images.
+    images: [...(relations.gallery_images ?? [])].sort(byAlbumOrder).map(({ storage_path, public_url, alt_text, captured_at }) => ({ storage_path, public_url, alt_text, captured_at })),
     links: (relations.project_links ?? []).map(({ label, url, link_type }) => ({ label, url, link_type })),
   };
 }
@@ -82,11 +84,13 @@ export function applyChanges(current: ItemFields, changes: Changes): { ok: true;
 
   let body = wholeBody ?? current.body;
   if (passage) {
-    const around = current.body.split(passage.find);
-    if (around.length !== 2) {
-      return { ok: false, reason: 'passage_not_unique', next: `\`find\` occurs ${around.length - 1} times in the stored body and must occur exactly once. Read the item again and quote a longer passage.` };
+    // Every place the passage starts, overlapping ones too: "ana" is in "banana" twice.
+    const starts: number[] = [];
+    for (let at = current.body.indexOf(passage.find); at !== -1; at = current.body.indexOf(passage.find, at + 1)) starts.push(at);
+    if (starts.length !== 1) {
+      return { ok: false, reason: 'passage_not_unique', next: `\`find\` occurs ${starts.length} times in the stored body and must occur exactly once. Read the item again and quote a longer passage.` };
     }
-    body = around.join(passage.replace);
+    body = current.body.slice(0, starts[0]) + passage.replace + current.body.slice(starts[0] + passage.find.length);
   }
   const sent = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined));
   return { ok: true, fields: { ...current, ...sent, body } };
