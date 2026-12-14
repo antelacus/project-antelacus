@@ -71,8 +71,9 @@ test('acceptance mcp-publishing §5.3-j what the connector wrote comes back unch
   const written = { display_date: '2024-05', tags: ['Two doors', 'travel notes'] };
   assert.equal((await mcp.call('save_draft', { type: 'post', slug, locale: 'en', title: 'Two doors', body: 'text', ...written })).ok, true);
   const before = (await mcp.call('get_item', { type: 'post', slug })).item;
-  const { page, close } = await loginAs(ADMIN_ACCOUNT, `/admin/content/post/${slug}`);
+  const { page, close } = await loginAs(ADMIN_ACCOUNT, '/admin/login');
   try {
+    await page.goto(`/admin/content/post/${slug}`);
     await page.getByRole('button', { name: 'Save draft', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'Saved as' }).waitFor();
   } finally { await close(); }
@@ -89,13 +90,20 @@ test('a submission of the admin form that names neither button saves nothing: a 
   const slug = `no-intent-${Date.now()}`;
   const { id, version } = await mcp.call('save_draft', { type: 'post', slug, locale: 'en', title: 'No intent', body: 'text' });
   assert.equal((await mcp.call('publish_change', { id, version, action: 'publish' })).ok, true);
-  const { page, close } = await loginAs(ADMIN_ACCOUNT, `/admin/content/post/${slug}`);
+  const { page, close } = await loginAs(ADMIN_ACCOUNT, '/admin/login');
   try {
+    await page.goto(`/admin/content/post/${slug}`);
     await page.waitForLoadState('networkidle');
-    await page.evaluate(() => document.querySelector('form').requestSubmit());
+    // The editor's own form (the page's first is the sign-out), submitted as a script would: no button named.
+    await page.evaluate(() => document.querySelector('button[name=intent]').form.requestSubmit());
     await page.getByRole('alert').filter({ hasText: 'Not saved' }).waitFor();
-  } finally { await close(); }
-  assert.equal((await mcp.call('get_item', { type: 'post', slug })).item.status, 'published');
+    assert.equal((await mcp.call('get_item', { type: 'post', slug })).item.status, 'published');
+  } finally {
+    await close();
+    // Off the public pages again, whatever happened: the tests after this one judge the seeded home page.
+    const now = await mcp.call('get_item', { type: 'post', slug });
+    if (now.item?.status === 'published') await mcp.call('publish_change', { id, version: now.version, action: 'unpublish' });
+  }
 });
 
 test('acceptance mcp-publishing §6-c the connector account\'s token, sent past the connector to the data API, reads no draft', async () => {
