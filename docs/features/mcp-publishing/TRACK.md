@@ -157,7 +157,7 @@
 - 全开 · §5.1-f（2026-12-14）：Claude Duet 存草稿再发布一条随记；日志留下两行（`save_draft`/`saved`、`publish_change`/`published`），公开页 200、列表里有；Claude Code 重连后看到七个工具并读出该条
 - 全开 · P-S14：claude.ai 一侧的设置位置已写进运维文档（须选 Always ask，Needs approval 在 Auto 模式下可被跳过）；Claude Code 以 `permissions.ask` 规则
 - 全开 · 图片（2026-12-14）：Jason 经上传页传图，Duet 给随记写入封面与正文图（`updated`），又建相册并发布 4 张（顺序与上传一致，替代文字按画面所写）；相册列表与首页大窗显示其封面；日志共 5 行，各与一次写入对应。DQ-6 已证并写回 DESIGN §8.1：Claude Code 调 `list_uploads` 收到 4 张缩略图，与 Duet 所写的画面相符
-- [ ] 全开后还欠：§5.4-f 的 Claude Code 一端（以撤回测试条目来验）、§5.6-b；两条测试条目（随记、相册）现在公开在首页上，待撤回
+- [ ] 全开后还欠：§5.4-f 的 Claude Code 一端（以撤回测试条目来验）、§5.6-b。两条测试条目已由 Jason 经 Duet 撤回（日志两行 `unpublished`；各自的公开地址 404，首页与两个列表当场恢复），留作草稿
 - [ ] 文档扫一遍：REQ、DESIGN、`CLAUDE.md`、`docs/DEPLOYMENT.md` 与上线的一致；`docs/GLOSSARY.md` 是否要加词
 - [ ] FEEDBACK 清扫 · [ ] 各门的读数（运行次数 / 改变了产出的拦截次数）
 - [ ] 文档预算为绿 · [ ] 记忆清理
