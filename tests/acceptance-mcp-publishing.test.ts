@@ -9,7 +9,7 @@ import { fakeSupabase } from './fakes/supabase';
 // Each is marked `todo` with its batch until that batch lands; the version cannot close with a mark left.
 // Elsewhere: what needs a running server is in tests/runtime/acceptance.runtime.mjs (§5.1-a, §5.1-d);
 // what needs a browser or a real token from the local stack is in tests/ui/connector.ui.mjs (§5.1-g,
-// §5.1-h, §5.3-a, §5.4-a, §5.4-b, §5.5-a, -c, -d, -f); what only the database can show is in
+// §5.1-h, §5.3-a, §5.4-a, §5.4-b, §5.5-a, -c, -d, -f, §6-c); what only the database can show is in
 // scripts/db-function-check.sh (§5.3-d, §5.3-h, §5.3-i and both commit orders of §5.3-c); §5.1-e, §5.1-f,
 // §5.4-f and §5.6-b are production evidence in the TRACK. §6-b is the existing guard and admin suites.
 
@@ -31,15 +31,14 @@ const item = (over: Row = {}): Row => ({
   content_item_tags: [], gallery_images: [], project_links: [], ...over,
 });
 
-// What a tool is handed: the switch position, the two database clients, its cache invalidation and its log.
+// What a tool is handed: the switch position, the database client, its cache invalidation and its log.
 function world(rows: Row[], over: Row = {}) {
   const db = fakeSupabase({ content_items: rows });
   const invalidated: string[] = [];
   const lines: string[] = [];
   const deps = {
     mode: 'full',
-    readClient: db.client,
-    writeClient: async () => db.client,
+    db: db.client,
     invalidate: (tag: string) => { invalidated.push(tag); },
     log: (line: string) => { lines.push(line); },
     origin: 'https://www.example.test',

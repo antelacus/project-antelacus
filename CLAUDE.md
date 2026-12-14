@@ -56,7 +56,7 @@ The framework constraints behind these rules, each with the measurement that est
 
 ### Authentication
 
-Supabase Auth, cookie sessions (`@supabase/ssr`); an admin is a user whose `app_metadata.role` is `admin` (how to set it: `docs/DEPLOYMENT.md`). The admin reads through its own session and RLS (`getAdminReadClient`); the service-role client bypasses RLS, is for writes only, and is handed out only by `getAdminServiceRoleClient` in `src/lib/server/admin-auth.ts` (a test enforces it). It takes a credential of a named kind — the admin's session, or the connector account's token (a user whose role is `connector`, never the admin) — and the two never stand in for each other. Without the key (staging) a save answers read-only. A check in a layout does not protect a page — Next renders them in parallel.
+Supabase Auth, cookie sessions (`@supabase/ssr`); an admin is a user whose `app_metadata.role` is `admin` (how to set it: `docs/DEPLOYMENT.md`). The admin reads through its own session and RLS (`getAdminReadClient`); the service-role client bypasses RLS and is handed out only by `getAdminServiceRoleClient` in `src/lib/server/admin-auth.ts` (a test enforces it). It takes a credential of a named kind, and the two never stand in for each other: the admin's session, which uses the client for writes only; or the connector account's token (a user whose role is `connector`, never the admin), for which the app does all the reading and writing — that account has no rights of its own in the database, and its token is shown to Auth and never sent there. Without the key (staging) a save answers read-only. A check in a layout does not protect a page — Next renders them in parallel.
 
 ### Styling
 

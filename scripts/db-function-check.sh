@@ -159,11 +159,13 @@ check "§5.8-a a non-admin does not" "0" "$(as_user "$member_claims" "select cou
 check "§5.8-a anon reads no draft" "0" "$(psql -c "set role anon; $drafts" | tail -1)"
 check "§5.8-a the admin still cannot write" "1" "$( psql -c "set role authenticated; set request.jwt.claims = '$admin_claims'; update public.content_items set title='x';" >/dev/null 2>&1 && echo 0 || echo 1 )"
 check "§5.8-a nor call the save function" "1" "$( psql -c "set role authenticated; set request.jwt.claims = '$admin_claims'; select public.save_content_item('{}'::jsonb);" >/dev/null 2>&1 && echo 0 || echo 1 )"
-# mcp-publishing REQ §5.1, §5.6, §6: what the connector account's own token reads, and the switch.
+# mcp-publishing REQ §5.1, §5.6, §6: the connector account holds no right of its own — its token, sent to the
+# database directly, reads what any signed-in stranger reads. The app reads for it. And the switch.
 connector_claims='{"role":"authenticated","app_metadata":{"role":"connector"}}'
-check "the connector account reads every draft" "$(psql -c "$drafts")" "$(as_user "$connector_claims" "$drafts")"
-check "and the relations of a draft" "true" "$(as_user "$connector_claims" "select (count(*) > 0)::text from public.content_item_tags it join public.content_items i on i.id = it.content_item_id where i.status = 'draft'")"
-check "but no draft version of a page" "0" "$(as_user "$connector_claims" "select count(*) from public.site_pages where slug='rls' and status='draft'")"
+check "there are drafts for it not to read" "true" "$(psql -c "select (count(*) > 0)::text from public.content_items where status = 'draft'")"
+check "the connector account's own token reads no draft" "0" "$(as_user "$connector_claims" "$drafts")"
+check "nor the relations of a draft" "0" "$(as_user "$connector_claims" "select count(*) from public.content_item_tags it join public.content_items i on i.id = it.content_item_id where i.status = 'draft'")"
+check "nor a draft version of a page" "0" "$(as_user "$connector_claims" "select count(*) from public.site_pages where slug='rls' and status='draft'")"
 check "it cannot write an item" "1" "$( psql -c "set role authenticated; set request.jwt.claims = '$connector_claims'; update public.content_items set title='x';" >/dev/null 2>&1 && echo 0 || echo 1 )"
 check "nor call the save function" "1" "$( psql -c "set role authenticated; set request.jwt.claims = '$connector_claims'; select public.save_content_item('{}'::jsonb);" >/dev/null 2>&1 && echo 0 || echo 1 )"
 check "the switch starts off, in one row" "1:off" "$(psql -c "select count(*)||':'||max(mode) from public.connector_state")"

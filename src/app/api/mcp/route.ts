@@ -11,16 +11,16 @@ import {
 
 import { revalidateTag } from 'next/cache';
 
-import { getAdminServiceRoleClient } from '@/lib/server/admin-auth';
+import { getAdminServiceRoleClient, NotTheConnector, ReadOnlyEnvironment } from '@/lib/server/admin-auth';
 import { callTool, readMode, TOOLS, toolsFor, tracedCalls, traceLine, type ToolDeps } from '@/lib/server/connector';
 import { connectorUrl } from '@/lib/server/connector/config';
 import { askAuth, verifyConnectorToken } from '@/lib/server/connector/verify';
 import { mediaStorage } from '@/lib/server/media';
-import { createSupabaseTokenClient } from '@/lib/supabase/token';
 
 // The connector's address (mcp-publishing DESIGN §2): the protocol's shell and nothing else. In order —
 // is the connector configured here, is the token the connector account's, where does the switch stand —
-// and only then the SDK, which speaks MCP over the tools the switch position offers.
+// and only then the SDK, which speaks MCP over the tools the switch position offers. The token is shown
+// to Auth and to nothing else: the database is read and written with the client the outlet hands out.
 
 const refusal = (status: number, message: string) =>
   Response.json({ error: message }, { status, headers: { 'cache-control': 'no-store' } });
@@ -90,9 +90,20 @@ async function handle(request: Request): Promise<Response> {
   // The write calls this request asks for. Read only now: nothing an unknown caller sends is looked at.
   const asked = request.method === 'POST' ? tracedCalls(await request.clone().text()) : [];
 
+  // The connector account has no right of its own in the database: the outlet checks the token itself and
+  // hands out the client that reads and writes for it. Where there is no such client there is no connector.
+  let db: Awaited<ReturnType<typeof getAdminServiceRoleClient>>;
+  try {
+    db = await getAdminServiceRoleClient({ kind: 'token', token: auth.token });
+  } catch (error) {
+    if (error instanceof ReadOnlyEnvironment) return refusal(503, 'The connector cannot run in this environment.');
+    // The account changed between the two checks, or Auth stopped answering.
+    if (error instanceof NotTheConnector) return error.reason === 'auth_unreachable' ? refusal(503, 'The account could not be confirmed. Try again shortly.') : refusal(403, 'This account may not use the connector.');
+    throw error;
+  }
+
   // Read once: a call in progress finishes under the position it started with.
-  const readClient = createSupabaseTokenClient(auth.token);
-  const mode = await readMode(readClient);
+  const mode = await readMode(db);
   if (mode === 'off') {
     for (const call of asked) log(traceLine(call.name, call.input, 'connector_off'));
     return refusal(503, 'The connector is switched off.');
@@ -100,14 +111,12 @@ async function handle(request: Request): Promise<Response> {
 
   const deps: ToolDeps = {
     mode,
-    readClient,
-    // The token is checked again where the writing client is handed out; nothing here vouches for it.
-    writeClient: () => getAdminServiceRoleClient({ kind: 'token', token: auth.token }),
+    db,
     // updateTag is a Server Action's; from a route the tag is expired at once instead.
     invalidate: (tag) => { revalidateTag(tag, { expire: 0 }); },
     log,
     origin: address.origin,
-    storage: mediaStorage(readClient),
+    storage: mediaStorage(db),
   };
   // The SDK answers with a stream and runs the tool while the stream is read. Next gathers the cache
   // invalidations of a request when its handler returns and applies them before the response ends, so one

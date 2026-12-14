@@ -63,6 +63,16 @@ test('acceptance mcp-publishing §5.3-a a new draft is invisible to the public a
   assert.equal((await mcp.call('get_item', { type: 'post', slug })).item.title, 'Draft');
 });
 
+test('acceptance mcp-publishing §6-c the connector account\'s token, sent past the connector to the data API, reads no draft', async () => {
+  const { connect } = await c();
+  const mcp = await connect();
+  assert.ok((await mcp.call('list_items', { status: 'draft' })).items.length > 0, 'there is no draft to keep from it');
+  // The published read shows the request itself was accepted, so the empty one is not a refusal.
+  const direct = async (status) => { const res = await mcp.direct(`content_items?select=slug&status=eq.${status}`); assert.equal(res.status, 200); return res.json(); };
+  assert.ok((await direct('published')).length > 0, 'the token read nothing at all from the data API: the check below would prove nothing');
+  assert.deepEqual(await direct('draft'), [], 'the token read drafts straight from the data API');
+});
+
 /** One visit that must show `pattern`. When it does not, a second look later only words the failure: stale, or absent. */
 async function shows(path, pattern, what) {
   const { BASE } = await h();

@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { callTool, type ToolDeps } from '../src/lib/server/connector';
-import { ReadOnlyEnvironment } from '../src/lib/server/supabase-env';
 import { fakeSupabase } from './fakes/supabase';
 
 // The connector's editing rules beyond the acceptance criteria (mcp-publishing DESIGN §4): what an omitted,
@@ -18,12 +17,13 @@ const row = (over: Row = {}): Row => ({
   project_links: [{ label: 'Repo', url: 'https://example.com/repo', link_type: 'repository' }], ...over,
 });
 
-function world(rows: Row[], over: Partial<ToolDeps> = {}) {
+// `save` stands in for the database's answer to a save, for the answers the fake does not model.
+function world(rows: Row[], over: Partial<ToolDeps> = {}, save?: () => Promise<unknown>) {
   const db = fakeSupabase({ content_items: rows });
   const invalidated: string[] = [];
   const lines: Row[] = [];
   const deps = {
-    mode: 'full', readClient: db.client, writeClient: async () => db.client, origin: 'https://www.example.test',
+    mode: 'full', db: save ? { from: db.client.from, rpc: save } : db.client, origin: 'https://www.example.test',
     invalidate: (tag: string) => { invalidated.push(tag); },
     log: (line: string) => { lines.push(JSON.parse(line)); },
     ...over,
@@ -116,7 +116,7 @@ test('two images at one position keep the order the public album shows them in',
 });
 
 test('changing a slug to one another item holds is answered, not thrown', async () => {
-  const w = world([row()], { writeClient: async () => ({ rpc: async () => ({ data: null, error: { code: '23505', details: null, message: 'duplicate key value violates unique constraint' } }) }) as never });
+  const w = world([row()], {}, async () => ({ data: null, error: { code: '23505', details: null, message: 'duplicate key value violates unique constraint' } }));
   const result = await callTool('save_draft', { id: ID, version: '7', slug: 'taken' }, w.deps);
   assert.deepEqual([result.ok, result.reason], [false, 'already_exists']);
   assert.deepEqual(w.lines.map((line) => line.result), ['already_exists']);
@@ -128,14 +128,8 @@ test('a draft save asks for nothing to be rebuilt: nothing public changed', asyn
   assert.deepEqual(w.invalidated, []);
 });
 
-test('where nothing can be written a valid save says so, and an invalid one still says what is wrong first', async () => {
-  const w = world([row()], { writeClient: async () => { throw new ReadOnlyEnvironment(); } });
-  assert.equal((await callTool('save_draft', { id: ID, version: '7', title: 'x' }, w.deps)).reason, 'read_only');
-  assert.equal((await callTool('save_draft', { id: ID, version: '7', slug: 'Not A Slug' }, w.deps)).reason, 'invalid');
-});
-
 test('a write that fails outright still leaves its line, and a write refused by the switch does too', async () => {
-  const failing = world([row()], { writeClient: async () => { throw new Error('database unreachable'); } });
+  const failing = world([row()], {}, async () => { throw new Error('database unreachable'); });
   await assert.rejects(callTool('save_draft', { id: ID, version: '7', title: 'x' }, failing.deps), /database unreachable/);
   assert.deepEqual(failing.lines.map((line) => line.result), ['error']);
   const readOnly = world([row()], { mode: 'read' });

@@ -5,13 +5,15 @@ import type { AddressInfo } from 'node:net';
 
 // The connector's address, end to end through the SDK (mcp-publishing DESIGN §2, §6): Supabase is a
 // stand-in server that answers the two things the route asks it — who a token belongs to, and what the
-// tables hold — so what is under test is the order of the checks and what each refusal looks like.
+// tables hold — so what is under test is the order of the checks, what each refusal looks like, and which
+// credential reaches the database: the server's own, never the caller's token.
 
 const jwt = (claims: Record<string, unknown>) => ['e30', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'sig'].join('.');
 const authorized = (sub: string) => jwt({ sub, client_id: 'c1', exp: Math.floor(Date.now() / 1000) + 3600, amr: [{ method: 'oauth_provider/authorization_code' }] });
 const CONNECTOR = authorized('connector');
 const ADMIN = authorized('admin');
 const UNKNOWN = authorized('gone');
+const SERVICE_KEY = 'service-role-key';
 
 let mode: unknown[] = [{ mode: 'read' }];
 let authUp = true;
@@ -55,6 +57,7 @@ test('the connector\'s address', async (t) => {
   t.after(() => { process.env = before; });
   process.env.NEXT_PUBLIC_SUPABASE_URL = `http://127.0.0.1:${(supabase.address() as AddressInfo).port}`;
   process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'publishable';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = SERVICE_KEY;
   process.env.CONNECTOR_URL = ADDRESS;
   const { POST, GET } = await import('../src/app/api/mcp/route');
   const metadata = await import('../src/app/.well-known/oauth-protected-resource/api/mcp/route');
@@ -111,15 +114,29 @@ test('the connector\'s address', async (t) => {
     assert.deepEqual([...new Set(dataRequests.map((entry) => entry.path))], ['/rest/v1/connector_state']);
   });
 
-  await t.test('switched to read: the read tools are listed and a call reads as the token\'s account', async () => {
+  await t.test('switched to read: the read tools are listed, and a call reads with the server\'s credential, not the caller\'s token', async () => {
     const listed = await reply(await POST(request(CONNECTOR)));
     assert.deepEqual(listed.result?.tools?.map((tool) => tool.name).sort(), ['get_item', 'list_items', 'list_tags']);
 
     const called = await reply(await POST(request(CONNECTOR, rpc('tools/call', { name: 'list_tags', arguments: {} }))));
     assert.equal(called.result?.isError, false);
     assert.deepEqual(JSON.parse(called.result?.content?.[0].text ?? ''), { ok: true, tags: [{ slug: 'lakes', name: 'Lakes' }] });
-    // Row-level security can only decide for the connector account if the request carries its token.
-    assert.ok(dataRequests.length > 0 && dataRequests.every((entry) => entry.authorization === CONNECTOR));
+    // The token is shown to Auth and goes no further (the MCP specification: no token passthrough).
+    assert.ok(dataRequests.length > 0 && dataRequests.every((entry) => entry.authorization === SERVICE_KEY), 'the database was asked with something other than the server\'s own key');
+  });
+
+  await t.test('where the server has no credential of its own there is no connector to call: nothing is read with the token instead', async () => {
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    try {
+      for (const body of [rpc('tools/list'), rpc('tools/call', { name: 'list_tags', arguments: {} })]) {
+        const res = await POST(request(CONNECTOR, body));
+        assert.equal(res.status, 503);
+        assert.deepEqual(await res.json(), { error: 'The connector cannot run in this environment.' });
+      }
+      assert.deepEqual(dataRequests, []);
+    } finally {
+      process.env.SUPABASE_SERVICE_ROLE_KEY = SERVICE_KEY;
+    }
   });
 
   // Next gathers the cache invalidations a handler asked for at the moment it returns; one asked for
@@ -184,7 +201,7 @@ test('the connector\'s address', async (t) => {
 
   await t.test('no token and no authorization header was written to the log by anything above', () => {
     assert.ok(everything.length > 0, 'nothing was captured — the check below would prove nothing');
-    assert.doesNotMatch(everything.join('\n'), new RegExp([CONNECTOR, ADMIN, UNKNOWN, 'Bearer', 'not-a-token'].join('|')));
+    assert.doesNotMatch(everything.join('\n'), new RegExp([CONNECTOR, ADMIN, UNKNOWN, SERVICE_KEY, 'Bearer', 'not-a-token'].join('|')));
   });
 
   await t.test('where no address is configured there is no connector', async () => {

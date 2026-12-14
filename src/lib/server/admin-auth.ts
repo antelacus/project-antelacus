@@ -70,10 +70,12 @@ export async function requireConnectorToken(token: string): Promise<Extract<Toke
   return verdict;
 }
 
-// Writes only. The service-role client bypasses RLS, so it is handed out only here, after the check that
-// belongs to the credential: a browser session must be the admin's, a token must be the connector's. The
-// two never stand in for each other — a token call does not look at cookies, a session call takes no token —
-// so an admin's token opens nothing and neither does the connector account's session. A check in a layout
+// The service-role client bypasses RLS, so it is handed out only here, after the check that belongs to the
+// credential: a browser session must be the admin's, a token must be the connector's. The two never stand
+// in for each other — a token call does not look at cookies, a session call takes no token — so an admin's
+// token opens nothing and neither does the connector account's session. The admin uses it for writes only
+// (it reads through its own session, above); the connector uses it for everything, because the connector
+// account holds no right of its own in the database and its token is never sent there. A check in a layout
 // does not protect a page: Next renders both in parallel and streams the page's data before the layout's
 // redirect lands.
 export async function getAdminServiceRoleClient(credential: Credential) {

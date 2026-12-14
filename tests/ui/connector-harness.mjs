@@ -210,6 +210,8 @@ export async function connect({ mode = 'full' } = {}) {
   };
   return {
     base: BASE,
+    /** The same token sent past the connector, straight to the stack's data API, as its holder could. */
+    direct: (query) => fetch(`${STACK}/rest/v1/${query}`, { headers: { apikey: need('UI_SUPABASE_PUBLISHABLE_KEY'), authorization: `Bearer ${access}` } }),
     /** The raw response to one protocol request, for the refusals that are not tool results. */
     raw: (method, params) => post(access, rpc(method, params)),
     async tools() {

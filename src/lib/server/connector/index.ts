@@ -22,10 +22,12 @@ export { readMode, type ConnectorMode } from './state';
 /** What a tool is handed. The route builds it per call; a test passes fakes. */
 export type ToolDeps = {
   mode: ConnectorMode;
-  /** Reads as the connector account: row-level security decides what it sees. */
-  readClient: ContentClient;
-  /** The client that may write, fetched only by a save that has passed validation. */
-  writeClient: () => Promise<ContentClient>;
+  /**
+   * The database, for reads and writes alike: the client the credential outlet handed out after checking
+   * the caller's token. The connector account has no right of its own there, so what a tool may read is
+   * decided here, by the tools — nothing but content items, their relations and the tags.
+   */
+  db: ContentClient;
   /** Asks for the public pages of a content type to be rebuilt. May throw. */
   invalidate: (tag: string) => void;
   /** Takes the one line a write call leaves behind. */
@@ -55,14 +57,15 @@ function resultOf(outcome: PublishOutcome, type: ContentType, done: string, { or
     case 'not_found':
       return { ok: false, reason: 'not_found', next: 'No item has this id. list_items shows what exists.' };
     case 'read_only':
+      // Not reached through the connector, which does not run without the key; the admin form's outcome.
       return { ok: false, reason: 'read_only', next: 'This environment cannot be written to.' };
   }
 }
 
 // The item a change addresses, if the caller's version is still the item's. The caller's version — never
 // the one just read — is what goes on to the database, which compares again under a lock on the row.
-async function itemToChange(id: string, version: string, { readClient }: ToolDeps): Promise<{ row: AnyRow } | { refusal: ToolResult }> {
-  const row = await getAdminRowById(readClient, id);
+async function itemToChange(id: string, version: string, { db }: ToolDeps): Promise<{ row: AnyRow } | { refusal: ToolResult }> {
+  const row = await getAdminRowById(db, id);
   if (!row) return { refusal: { ok: false, reason: 'not_found', next: 'No item has this id. list_items shows what exists.' } };
   const about = { type: row.content_type, slug: row.slug };
   if (String(row.revision ?? '') !== version) {
@@ -81,7 +84,7 @@ async function saveChanged(row: AnyRow, changes: Changes, status: 'draft' | 'pub
   const changed = applyChanges(fieldsOf(row), changes);
   if (!changed.ok) return { ...changed, ...about };
   const item = draftOf(row.content_type, changed.fields, { id: row.id, status, metadata: metadataOf(row) });
-  const result = resultOf(await publishContent(deps.writeClient, item, { kind: 'version', version }), row.content_type, done, deps);
+  const result = resultOf(await publishContent(async () => deps.db, item, { kind: 'version', version }), row.content_type, done, deps);
   return result.ok ? result : { ...about, ...result };
 }
 
@@ -100,9 +103,9 @@ export const TOOLS: Record<string, Tool> = {
     kind: 'read',
     description: 'List the site\'s content items, drafts and published alike, optionally only one type or one status. Each entry has its id, type, slug, language, title, status and last-modified time; read one with get_item.',
     input: z.strictObject({ type: contentTypeSchema.optional(), status: contentStatusSchema.optional() }),
-    async run({ type, status }, { readClient }) {
+    async run({ type, status }, { db }) {
       const types = type ? [type] : (Object.keys(CONTENT_TYPES) as ContentType[]);
-      const lists = await Promise.all(types.map(async (each) => (await listAdminSummaries(readClient, each)).map((row) => ({ id: row.id, type: each, slug: row.slug, locale: row.locale, title: row.title, status: row.status, updated_at: row.updated_at }))));
+      const lists = await Promise.all(types.map(async (each) => (await listAdminSummaries(db, each)).map((row) => ({ id: row.id, type: each, slug: row.slug, locale: row.locale, title: row.title, status: row.status, updated_at: row.updated_at }))));
       return { ok: true, items: lists.flat().filter((entry) => !status || entry.status === status) };
     },
   }),
@@ -110,8 +113,8 @@ export const TOOLS: Record<string, Tool> = {
     kind: 'read',
     description: 'Read one content item in full: every editable field, its id, its status, and the version to send back with any change. preview_url opens it in the site\'s admin; a published item also has its public_url.',
     input: z.strictObject({ type: contentTypeSchema, slug: z.string() }),
-    async run({ type, slug }, { readClient, origin }) {
-      const row = await getAdminRow(readClient, type, slug);
+    async run({ type, slug }, { db, origin }) {
+      const row = await getAdminRow(db, type, slug);
       if (!row) return { ok: false, reason: 'not_found', next: `There is no ${type} with the slug "${slug}". list_items shows what exists.` };
       return {
         ok: true,
@@ -126,8 +129,8 @@ export const TOOLS: Record<string, Tool> = {
     kind: 'read',
     description: 'List every tag the site already uses, so an existing one can be reused instead of a near-duplicate.',
     input: z.strictObject({}),
-    async run(_input, { readClient }) {
-      return { ok: true, tags: await listTags(readClient) };
+    async run(_input, { db }) {
+      return { ok: true, tags: await listTags(db) };
     },
   }),
   save_draft: tool({
@@ -156,7 +159,7 @@ export const TOOLS: Record<string, Tool> = {
       const fresh = applyChanges(emptyFields(), changes);
       if (!fresh.ok) return { ...fresh, type, slug: changes.slug };
       // Insert only: a slug already taken is answered, never overwritten.
-      const outcome = await publishContent(deps.writeClient, draftOf(type, fresh.fields as ItemFields, { status: 'draft' }), { kind: 'absent' });
+      const outcome = await publishContent(async () => deps.db, draftOf(type, fresh.fields as ItemFields, { status: 'draft' }), { kind: 'absent' });
       const result = resultOf(outcome, type, 'saved', deps);
       return result.ok ? result : { type, slug: changes.slug, ...result };
     },
