@@ -133,7 +133,7 @@
 - 个人账号可用的认证只有 OAuth 与无认证；静态请求头仅对少数组织开放。
 - OAuth 须支持 S256 PKCE。未授权时端点须答 `401` 并带 `WWW-Authenticate: Bearer resource_metadata=…`。受保护资源元数据里的 `resource` 须与用户填入的地址逐字相等。
 - 回调地址 `https://claude.ai/api/mcp/auth_callback`；文档提示将来可能换成 `https://claude.com/api/mcp/auth_callback`，两者都放行。Claude Code 用本机回环回调（`http://localhost/callback`、`http://127.0.0.1/callback`，端口不计）。这四项即同意页的允许名单。
-- 添加连接器时客户端的登记方式有三种可选：Claude 公布的身份（Client ID Metadata Document，文档推荐）、自动登记（动态注册）、自有 OAuth 客户端（手填预先登记的客户端 ID）。Claude Code 相应有 `--client-id` 与 `--callback-port`。文档没有说手机端能否添加连接器。
+- 添加连接器时客户端的登记方式有三种可选：Claude 公布的身份（Client ID Metadata Document，文档推荐）、自动登记（动态注册）、自有 OAuth 客户端（手填预先登记的客户端 ID）。Claude Code 相应有 `--client-id` 与 `--callback-port`。文档没有说手机端能否添加连接器；实测：在网页端添加一次，同一账号的网页端、手机 app 与 Claude Duet 都可用，是同一份客户端登记。本项目的授权服务器不声明支持 Claude 公布的身份，添加时选自动登记。
 - 连接器须在 443 端口；要保持登录，授权服务器须签发续期令牌。
 - 发现、注册、换令牌须在 10 秒内作答。请求出自 `160.79.104.0/21`。
 - 文件传输只对官方目录内的连接器生效；按地址添加的连接器收不到文件，也收不到报错。
@@ -166,6 +166,8 @@
 - 预发布与生产共用一个 Supabase 项目，预发布没有 service-role 密钥，且在 Cloudflare Access 之后：连接器的授权链路无法在预发布上演练，数据库里的任何状态两个环境看到的都一样。
 - 代理对不认识的首段路径答 404：`.well-known` 须登记进 `src/i18n/routing.ts`。
 - nginx 请求体上限 25M。
+- Cloudflare 对出自 Anthropic、指向连接器地址与资源元数据地址的请求不质询，没有为它们加放行规则。
+- 同意页提交后到 Claude 回调地址（claude.ai 的与 Claude Code 的本机回环）的跳转，在本站的内容安全策略下放行。
 - nginx 把裸域名 301 到带 `www` 的域名：连接器地址固定为 `https://www.antelacus.com/api/mcp`，资源元数据里的 `resource` 与它逐字相等。
 
 ### 8.5 Next 与 SDK
@@ -192,8 +194,6 @@
   - 图片只认存储桶：现有封面里有本站路径，后台一直接受。
 
 ## 10 开放设计问题
-- DQ-5 Cloudflare 对出自 Anthropic 网段、指向连接器地址与资源元数据地址的请求是否质询；质询则为这两个地址加放行规则。
 - DQ-6 工具结果里的图片在各验收客户端能否到达模型（REQ D-Q1）。
 - DQ-9 §8.3 带 ★ 的各条在生产项目上的复核（只读档下，真实令牌）。
-- DQ-11 同意页提交后跳到 Claude 的回调地址，在本站的内容安全策略下是否放行（UI 闸门里以假回调地址验证，生产上以真实客户端验证）。
 - DQ-12 控制台能否列出并删除客户端登记；Supabase 对动态注册是否限流。
