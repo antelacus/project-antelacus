@@ -154,7 +154,9 @@
 - 只读档 · 结论：DQ-5、DQ-11 已写回 DESIGN §8.4、§8.1；§6-c 在生产库上以连接器账号的声明直读复核：草稿 0（库中 4 条），已发布 13
 - 只读档 · 收尾（2026-12-14）：DQ-12 控制台列得出 2 个客户端并可删除（Jason 看过）；DQ-9 余下各条不在生产上做，按最坏情况认定（Claude 提议，Jason 同意）——两条都已写回 DESIGN §8.3
 - 开关 2026-12-14 由 Jason 下令拨到全开（生产核对：`full`）；Claude Code 的项目本地设置里 `publish_change` 设为每次询问
-- [ ] 拨到全开后的生产证据：§5.4-f、§5.6-b
+- 全开 · §5.1-f（2026-12-14）：Claude Duet 存草稿再发布一条随记；日志留下两行（`save_draft`/`saved`、`publish_change`/`published`），公开页 200、列表里有；Claude Code 重连后看到七个工具并读出该条
+- 全开 · P-S14：claude.ai 一侧的设置位置已写进运维文档（须选 Always ask，Needs approval 在 Auto 模式下可被跳过）；Claude Code 以 `permissions.ask` 规则
+- [ ] 全开后还欠：§5.4-f（各客户端发布前确有询问——Duet 那次是否弹了待 Jason 答；Claude Code 以撤回测试随记来验）、手机真实上传发成相册与 DQ-6、§5.6-b
 - [ ] 文档扫一遍：REQ、DESIGN、`CLAUDE.md`、`docs/DEPLOYMENT.md` 与上线的一致；`docs/GLOSSARY.md` 是否要加词
 - [ ] FEEDBACK 清扫 · [ ] 各门的读数（运行次数 / 改变了产出的拦截次数）
 - [ ] 文档预算为绿 · [ ] 记忆清理
