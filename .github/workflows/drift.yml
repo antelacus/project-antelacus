@@ -1,0 +1,66 @@
+name: Drift
+
+# What goes stale while nothing is pushed: the image production runs is scanned only when it is built, so a
+# vulnerability published later is seen here or not at all; and the Node major in .nvmrc reaches its end of
+# life on a date no commit marks.
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  image:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/vps
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          user: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_KEY }}
+          fingerprint: ${{ secrets.DEPLOY_HOST_FINGERPRINT }}
+      # The image exists only on the VPS (no registry). `antelacus` is production's container (scripts/release/release.sh).
+      - name: Fetch the image production runs
+        run: |
+          set -euo pipefail
+          id="$(ssh vps "docker inspect --format '{{.Image}}' antelacus")"
+          [[ "$id" == sha256:* ]] || { echo "no production container to read the image from" >&2; exit 1; }
+          echo "production runs $id"
+          ssh vps "docker save '$id' | gzip -1" | gunzip > "$RUNNER_TEMP/production.tar"
+      - uses: ./.github/actions/trivy
+        with:
+          archive: ${{ runner.temp }}/production.tar
+
+  node:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+      - run: node scripts/node-eol.mjs
+
+  # GitHub switches a public repository's scheduled workflows off after 60 days without activity — the very
+  # quiet this workflow is for. The report's absence is what gives that away (docs/DEPLOYMENT.md, Alerting).
+  report:
+    needs: [image, node]
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Report to the dead-man's check
+        env:
+          HC_PING_DRIFT: ${{ secrets.HC_PING_DRIFT }}
+          VERDICT: ${{ (needs.image.result == 'success' && needs.node.result == 'success') && 'ok' || 'fail' }}
+        run: |
+          [[ -n "$HC_PING_DRIFT" ]] || { echo "HC_PING_DRIFT is not set: no report"; exit 0; }
+          [[ "$VERDICT" == ok ]] && suffix= || suffix=/fail
+          curl -fsS -m 10 --retry 3 -o /dev/null "$HC_PING_DRIFT$suffix"
