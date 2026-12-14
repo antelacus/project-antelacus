@@ -157,10 +157,15 @@
 - 全开 · §5.1-f（2026-12-14）：Claude Duet 存草稿再发布一条随记；日志留下两行（`save_draft`/`saved`、`publish_change`/`published`），公开页 200、列表里有；Claude Code 重连后看到七个工具并读出该条
 - 全开 · P-S14：claude.ai 一侧的设置位置已写进运维文档（须选 Always ask，Needs approval 在 Auto 模式下可被跳过）；Claude Code 以 `permissions.ask` 规则
 - 全开 · 图片（2026-12-14）：Jason 经上传页传图，Duet 给随记写入封面与正文图（`updated`），又建相册并发布 4 张（顺序与上传一致，替代文字按画面所写）；相册列表与首页大窗显示其封面；日志共 5 行，各与一次写入对应。DQ-6 已证并写回 DESIGN §8.1：Claude Code 调 `list_uploads` 收到 4 张缩略图，与 Duet 所写的画面相符
-- [ ] 全开后还欠：§5.4-f 的 Claude Code 一端（以撤回测试条目来验）、§5.6-b。两条测试条目已由 Jason 经 Duet 撤回（日志两行 `unpublished`；各自的公开地址 404，首页与两个列表当场恢复），留作草稿
-- [ ] 文档扫一遍：REQ、DESIGN、`CLAUDE.md`、`docs/DEPLOYMENT.md` 与上线的一致；`docs/GLOSSARY.md` 是否要加词
-- [ ] FEEDBACK 清扫 · [ ] 各门的读数（运行次数 / 改变了产出的拦截次数）
-- [ ] 文档预算为绿 · [ ] 记忆清理
+- 全开 · §5.6-b（2026-12-14）：07:00:16 UTC 拨到停用，随后的一次调用即被拒（「The connector is switched off.」），07:00:45 拨回全开，下一次读取成功——从操作到被拒不到半分钟
+- [ ] 全开后还欠：§5.4-f 的 Claude Code 一端——07:00:56 从 Claude Code 对草稿发起了一次 `publish_change`（撤回，被工具以 `wrong_status` 拒，未改任何内容，留痕一行）；调用前是否弹了询问待 Jason 答
+- [x] 文档扫一遍：REQ、DESIGN、`CLAUDE.md`、`docs/DEPLOYMENT.md` 与上线的一致（DESIGN §10 已清零）；`docs/GLOSSARY.md` 加了「内容的写入」一节，只指路
+- [x] FEEDBACK 清扫（本项目没有 `docs/FEEDBACK.md`，无可清扫） · [x] 各门的读数（运行次数 / 改变了产出的拦截次数）：
+  - Codex 设计门 1 次 / 15 条（MUST 9），全部落进设计 · Codex 上线前 1 次 / 15 条（MUST 5）加判据覆盖表，除 P-S12 接受外都改了代码或测试
+  - `/code-review` 1 次 / 4 条（MUST 3），全部改了代码
+  - 分支闸门 30 次（12 绿、11 红、7 被后一次推送取消）；红里确知拦下产品缺陷的 1 次（经连接器发布后公开页不刷新），确知是测试自己写错的 1 次，其余未逐次归类
+  - 每周 `Drift` 1 次 / 0（刚建，没有读数可言）
+- [x] 文档预算为绿 · [x] 记忆清理（原有五条都仍成立；新增一条：Supabase MCP 断连后先读状态再重试写入）
 - [ ] TRACK 关闭（最后一项）：未了事项各归其位，然后 `git mv TRACK.md TRACK_v2.6.0.md`
 
 ## 四、Session-end pickup
