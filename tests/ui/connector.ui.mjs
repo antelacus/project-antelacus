@@ -63,6 +63,41 @@ test('acceptance mcp-publishing §5.3-a a new draft is invisible to the public a
   assert.equal((await mcp.call('get_item', { type: 'post', slug })).item.title, 'Draft');
 });
 
+test('acceptance mcp-publishing §5.3-j what the connector wrote comes back unchanged from a save in the admin form that did not touch it', async () => {
+  const { connect, loginAs, ADMIN_ACCOUNT } = await c();
+  const mcp = await connect();
+  const slug = `two-doors-${Date.now()}`;
+  // A date the form's picker cannot show, and tags: the two fields the form re-reads from what it displays.
+  const written = { display_date: '2024-05', tags: ['Two doors', 'travel notes'] };
+  assert.equal((await mcp.call('save_draft', { type: 'post', slug, locale: 'en', title: 'Two doors', body: 'text', ...written })).ok, true);
+  const before = (await mcp.call('get_item', { type: 'post', slug })).item;
+  const { page, close } = await loginAs(ADMIN_ACCOUNT, `/admin/content/post/${slug}`);
+  try {
+    await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+    await page.getByRole('status').filter({ hasText: 'Saved as' }).waitFor();
+  } finally { await close(); }
+  const after = (await mcp.call('get_item', { type: 'post', slug })).item;
+  // The order of an item's tags is not a stored fact.
+  const comparable = (item) => ({ ...item, updated_at: null, tags: [...item.tags].sort() });
+  assert.deepEqual([after.display_date, comparable(after).tags], [written.display_date, [...written.tags].sort()]);
+  assert.deepEqual(comparable(after), comparable(before), 'a save that changed nothing changed a field');
+});
+
+test('a submission of the admin form that names neither button saves nothing: a published item stays published', async () => {
+  const { connect, loginAs, ADMIN_ACCOUNT } = await c();
+  const mcp = await connect();
+  const slug = `no-intent-${Date.now()}`;
+  const { id, version } = await mcp.call('save_draft', { type: 'post', slug, locale: 'en', title: 'No intent', body: 'text' });
+  assert.equal((await mcp.call('publish_change', { id, version, action: 'publish' })).ok, true);
+  const { page, close } = await loginAs(ADMIN_ACCOUNT, `/admin/content/post/${slug}`);
+  try {
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(() => document.querySelector('form').requestSubmit());
+    await page.getByRole('alert').filter({ hasText: 'Not saved' }).waitFor();
+  } finally { await close(); }
+  assert.equal((await mcp.call('get_item', { type: 'post', slug })).item.status, 'published');
+});
+
 test('acceptance mcp-publishing §6-c the connector account\'s token, sent past the connector to the data API, reads no draft', async () => {
   const { connect } = await c();
   const mcp = await connect();

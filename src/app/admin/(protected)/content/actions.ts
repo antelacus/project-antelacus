@@ -37,7 +37,11 @@ export async function saveContentAction(_previous: SaveState, formData: FormData
   if (broken.length) return { errors: Object.fromEntries(broken) };
   const value = (name: keyof typeof json) => (json[name] as { value: unknown }).value;
 
-  const status = text('intent') === 'publish' ? 'published' : 'draft';
+  // Both buttons say which; a submission that says neither must not be taken for "draft", which on a
+  // published item is a retraction.
+  const intent = text('intent');
+  if (intent !== 'draft' && intent !== 'publish') return { errors: {}, message: 'Not saved: the form did not say whether to publish.' };
+  const status = intent === 'publish' ? 'published' : 'draft';
   let outcome: Awaited<ReturnType<typeof publishContent>>;
   try {
     outcome = await publishContent(() => getAdminServiceRoleClient({ kind: 'session', nextPath: `/admin/content/${type.data}` }), {

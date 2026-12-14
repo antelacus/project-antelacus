@@ -227,6 +227,7 @@ test('acceptance §5.3-g one validator for both doors refuses a bad slug, a java
     'images on what is not an album': ['images', { type: 'post' }],
     'links on what is not a project': ['links', { links: [okLink] }],
     'a display date that is no date': ['displayDate', { displayDate: 'next spring' }],
+    'a tag the form would split in two': ['tags', { tags: ['AI, ML'] }],
     'a capture date that is no date': ['images', { images: [{ storage_path: 'x', public_url: stored, captured_at: '2026-02-30' }] }],
   };
   const { callTool, FIELDS } = await connector();

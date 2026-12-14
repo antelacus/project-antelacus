@@ -23,7 +23,8 @@ const contentSchema = z.object({
   title: z.string().trim().min(1, 'required'),
   summary: z.string().trim().optional(),
   content: z.string(),
-  tags: z.array(z.string()),
+  // The form's tag field is a comma-separated list: a name with a comma would come back from it as two tags.
+  tags: z.array(z.string().refine((tag) => !tag.includes(','), 'a tag name cannot contain a comma')),
   lang: z.string().refine((value) => (locales as readonly string[]).includes(value), 'not a supported language'),
   cover: z.string().trim().optional(),
   displayDate: z.string().trim().refine((value) => value === '' || isDisplayDate(value), 'a date: YYYY-MM-DD, with a time if wanted, or only a year or a year and month').optional(),
