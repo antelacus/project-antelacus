@@ -175,12 +175,12 @@ test('acceptance §5.5-c the canonical origin is one constant with www', () => {
   assert.deepEqual(www, ['src/lib/site.ts'], 'the origin is written in exactly one place');
 });
 
-test('acceptance §5.5-d the image Node major equals the gate\'s and is still maintained', () => {
-  const image = /^FROM node:(\d+)/m.exec(read('Dockerfile'))?.[1];
-  const gate = /node-version:\s*(\d+)/.exec(read('.github/workflows/branch.yml'))?.[1];
-  assert.equal(image, gate, 'Dockerfile and branch.yml disagree on Node');
-  // Node 20 left maintenance in April 2026; 22 is maintained to April 2027, 24 is the active LTS.
-  assert.ok(Number(image) >= 22, `node:${image} is past end-of-life`);
+test('acceptance §5.5-d the image Node major is the one in .nvmrc, and the weekly check holds it to Node\'s schedule', () => {
+  const images = [...read('Dockerfile').matchAll(/^FROM node:(\d+)/gm)].map((match) => match[1]);
+  assert.ok(images.length > 0, 'no `FROM node:` line found');
+  assert.deepEqual([...new Set(images)], [read('.nvmrc').trim()], 'the Dockerfile and .nvmrc disagree on Node');
+  // "Still maintained" turns false on a date, not on a commit: the Drift workflow asks Node's own schedule.
+  assert.match(read('.github/workflows/drift.yml'), /^\s*- run: node scripts\/node-eol\.mjs$/m);
 });
 
 // ---------- §5.8 language memory ----------
