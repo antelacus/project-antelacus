@@ -111,7 +111,7 @@ export const TOOLS: Record<string, Tool> = {
   }),
   get_item: tool({
     kind: 'read',
-    description: 'Read one content item in full: every editable field, its id, its status, and the version to send back with any change. preview_url opens it in the site\'s admin; a published item also has its public_url.',
+    description: 'Read one content item in full: every editable field, its id, its status, and the version to send back with any change. preview_url opens it in the site\'s admin; a published item also has its public_url. published_at is when the item was first published: a draft that has one was published and then withdrawn, and only its status decides whether the public sees it.',
     input: z.strictObject({ type: contentTypeSchema, slug: z.string() }),
     async run({ type, slug }, { db, origin }) {
       const row = await getAdminRow(db, type, slug);
