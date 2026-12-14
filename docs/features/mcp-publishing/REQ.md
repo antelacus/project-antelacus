@@ -23,7 +23,7 @@
   - 自行实现 OAuth 服务器：认证在某个客户端走不通且非本项目可改时，停下交由 Jason 裁定
 
 ### 1.3 参考
-- `docs/features/mcp-publishing/TRACK.md` 第一区（裁定与已核的外部约束）
+- `docs/features/mcp-publishing/TRACK_v2.6.0.md` 第一区（本功能第一版的裁定）
 - `docs/features/content-publishing/REQ.md` §5.3（发布入口的规则，本功能引用）
 - Claude 自定义连接器的官方文档：https://claude.com/docs/connectors/custom
 - 预发布与生产的环境差异：`docs/DEPLOYMENT.md`
