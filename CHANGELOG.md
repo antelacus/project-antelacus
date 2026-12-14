@@ -4,6 +4,20 @@ All notable changes to `project-antelacus` are documented in this file.
 
 The format follows a simple project-specific version history.
 
+## v2.6.0 - 2026-12-14
+
+### Added
+- A connector for Claude. From Claude on the web, on a phone or in Claude Code, the site's posts, notes, albums and projects can be read, saved as drafts, published, edited and unpublished, without copying anything into the admin form. Each client is approved on the site itself with a dedicated account, and one switch turns the connector off, read-only or fully on without a release.
+- An upload page for every item, made for a phone: photos sent there can be placed by Claude as a cover, in the text or in an album.
+
+### Fixed
+- Saving an item in the admin no longer erases a display date that is only a year or a year and month.
+- Links removed from a project stay removed; older data used to bring them back.
+- Renaming an item to an address already in use now says so instead of failing with an error.
+
+### Security
+- The image production runs is scanned for known vulnerabilities every week, not only when it is built, and the same weekly check warns before the Node.js release the site runs on stops being maintained.
+
 ## v2.5.5 - 2026-12-09
 
 ### Security
