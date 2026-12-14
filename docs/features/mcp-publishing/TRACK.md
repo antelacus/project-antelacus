@@ -156,7 +156,7 @@
 - 开关 2026-12-14 由 Jason 下令拨到全开（生产核对：`full`）；Claude Code 的项目本地设置里 `publish_change` 设为每次询问
 - 全开 · §5.1-f（2026-12-14）：Claude Duet 存草稿再发布一条随记；日志留下两行（`save_draft`/`saved`、`publish_change`/`published`），公开页 200、列表里有；Claude Code 重连后看到七个工具并读出该条
 - 全开 · P-S14：claude.ai 一侧的设置位置已写进运维文档（须选 Always ask，Needs approval 在 Auto 模式下可被跳过）；Claude Code 以 `permissions.ask` 规则
-- [ ] 全开后还欠：§5.4-f（各客户端发布前确有询问——Duet 那次是否弹了待 Jason 答；Claude Code 以撤回测试随记来验）、手机真实上传发成相册与 DQ-6、§5.6-b
+- [ ] 全开后还欠：§5.4-f（claude.ai 一侧已证：Duet 发布前弹了询问，Jason 确认；Claude Code 以撤回测试随记来验）、手机真实上传发成相册与 DQ-6、§5.6-b
 - [ ] 文档扫一遍：REQ、DESIGN、`CLAUDE.md`、`docs/DEPLOYMENT.md` 与上线的一致；`docs/GLOSSARY.md` 是否要加词
 - [ ] FEEDBACK 清扫 · [ ] 各门的读数（运行次数 / 改变了产出的拦截次数）
 - [ ] 文档预算为绿 · [ ] 记忆清理
