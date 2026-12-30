@@ -66,9 +66,9 @@ push 分支 ─► branch.yml
 3. 生产只接受在预发布上验过的镜像 ID。
 
 ## 3 入口
-- **Jason / Claude**：push 分支；在 GitHub 上合并 PR；手动运行 `branch.yml` 并指定 SHA（重新部署预发布）；手动运行 `production.yml` 的回滚（可选一个保留的键）。
-- **Claude**：
-  - 生产迁移（项目 `CLAUDE.md` 的规则）；
+- **Jason / 负责相应工作的 Agent**：push 分支；在 GitHub 上合并 PR；手动运行 `branch.yml` 并指定 SHA（重新部署预发布）；手动运行 `production.yml` 的回滚（可选一个保留的键）。
+- **负责相应工作的 Agent**：
+  - 生产迁移（项目 `AGENTS.md` 的规则）；
   - Batch 3 推代码前，用 SQL 核对 Jason 的账号已经标上 `role`；
   - nginx 站点配置有变化时，经 root SSH 放到服务器上，先 `nginx -t` 再 reload；
   - 状态文件损坏时运行 `release.sh production adopt`。
@@ -110,7 +110,7 @@ push 分支 ─► branch.yml
 - **生产核验失败** → 回滚到 `decide.mjs` 给出的目标，再核验一次：
   - 没有可用的目标：不自动回滚，运行为红，由人来处理；
   - 再核验也失败：运行为红，保持在回滚后的状态，不再自动来回切换。
-- **状态文件缺失或损坏** → 拒绝生产的部署、回滚和清理，由 Claude 运行 `adopt` 从正在运行的容器重建它；预发布照常部署。
+- **状态文件缺失或损坏** → 拒绝生产的部署、回滚和清理，由 负责相应工作的 Agent 运行 `adopt` 从正在运行的容器重建它；预发布照常部署。
 - **Auth 核对失败** → 单独一个任务变红，生产不动。
 - **清缓存、打 tag 失败** → 任务变红，生产不动。这两项可以手动补做。
 

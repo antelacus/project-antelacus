@@ -12,9 +12,9 @@ The site runs on one VPS as a Docker container behind nginx, with Cloudflare in 
 
 ## Release, step by step
 
-What CI does by itself is in `.github/workflows/branch.yml` and `production.yml`; below is only what a person (or Claude) does, and where to read what happened. Every run's summary page has a table of each job's and step's duration.
+What CI does by itself is in `.github/workflows/branch.yml` and `production.yml`; below is only what a person (or the assigned agent) does, and where to read what happened. Every run's summary page has a table of each job's and step's duration.
 
-1. **Migrations first.** If the change needs a new migration, it is applied to production before the branch is pushed (who and how: the project `CLAUDE.md`, Environment and deployment). Pushed first, the staging deploy refuses and names the migration.
+1. **Migrations first.** If the change needs a new migration, it is applied to production before the branch is pushed (who and how: the project `AGENTS.md`, Environment and deployment). Pushed first, the staging deploy refuses and names the migration.
 2. **Push the branch.** Actions → *Branch*: `check` and `ui` (the gate), `image`, `staging-check` (deploys staging, checks it, and rolls it back if the check fails). Green `staging-check` means `https://staging.antelacus.com` runs this commit and its image is recorded as verified. Red:
    - `check` or `ui`: fix and push again;
    - `staging-check`, at *Deploy to staging*: the log's last `release:` line says why (a missing image, a missing migration, a health check); staging is untouched;
