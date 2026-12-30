@@ -6,13 +6,13 @@
 
 ## 在本地运行
 
-命令、测试与闸门都写在 `CLAUDE.md` 的「Commands」一节，这里不重复。环境变量的清单是 `.env.example`；真实的值只在服务器上。不接数据库也能构建；要看一个带合成内容的完整站点，方法也在那一节。
+命令、测试与闸门都写在 `AGENTS.md` 的「Commands」一节，这里不重复。环境变量的清单是 `.env.example`；真实的值只在服务器上。不接数据库也能构建；要看一个带合成内容的完整站点，方法也在那一节。
 
 ## 文档在哪
 
 | 想知道 | 去看 |
 |---|---|
-| 代码怎么组织、改代码要守的规则 | `CLAUDE.md` |
+| 代码怎么组织、改代码要守的规则 | `AGENTS.md` |
 | 怎么写作与发布内容 | `docs/content-publishing.md` |
 | 美学与设计规则 | `docs/aesthetic-thesis.md` |
 | 各功能的需求、设计与进度 | `docs/features/<功能>/` 下的 `REQ.md`、`DESIGN.md`、`TRACK.md` |

@@ -34,7 +34,7 @@
 | `src/app/admin/(protected)/content/actions.ts` | 保存/发布内容；成功后使该类型的标签失效 | IO |
 | `.github/workflows/branch.yml` | 闸门（含构建后的 proxy 清单断言）与部署：release-pipeline DESIGN §2 | infra |
 | `public/sw.js` | 自注销脚本 | infra |
-| `CLAUDE.md` + `tests/claude-md.test.ts`（新） | 与现实一致的项目说明；测试断言其中每个路径与 `npm run` 名都存在 | infra |
+| `AGENTS.md` + `tests/agents-md.test.ts`（新） | 与现实一致的项目说明；测试断言其中每个路径与 `npm run` 名都存在 | infra |
 
 依赖方向：`proxy → route-decision → detect → routing`，单向；proxy 经 HTTP 读 `route-index`，不 import 数据层；页面与组件只读 `routing`。
 
@@ -98,7 +98,7 @@ N/A —— 本版不改数据库结构。
 4. 公开栏目清单 = `src/app/[locale]/` 下的一级目录名 —— 新测试。加了栏目却没登记，它的无前缀地址就会 404 而不是跳转。
 5. proxy（中间件）确实被注册 —— 闸门里构建之后断言 `.next/server/functions-config-manifest.json` 的 `/_middleware` 项带 matcher（Next 16 起；15 时是 `middleware-manifest.json`）；运行时验收的 §5.2-b 重定向是第二道证据。
 6. 构建不依赖 Supabase 可达 —— 闸门用假环境变量完成构建即是证明。
-7. `CLAUDE.md` 提到的路径与脚本都存在 —— `tests/claude-md.test.ts`。
+7. `AGENTS.md` 提到的路径与脚本都存在 —— `tests/agents-md.test.ts`。
 8. `src/app` 与 `public/` 的每个顶级条目都已登记为栏目或「不参与语言路由」—— 新测试。中间件对不认识的第一段一律答 404，未登记的新路由或新文件不会被提供。
 9. 带语言的 404 都在渲染之前由 proxy 判定，文档在服务端生成 —— `route-decision` 的单元测试覆盖每种路径形状；运行时验收（REQ §5.2-i、content-publishing §5.4-a/d）只看去掉 `<script>` 之后的 HTML：`<html lang>` 是地址的语言、有标题。只查状态码或只在响应里搜 404 文案的检查会放过框架的空壳（文案在脚本数据里）。
 10. `[locale]` 下凡有 `notFound()` 的页面，其判定条件都在内容索引里有对应项 —— 新测试：列出 `[locale]` 下调用 `notFound()` 的页面，每个都属于 `ContentItem` 的某一类。新增一种会 404 的页面而索引不认得它，测试即红。

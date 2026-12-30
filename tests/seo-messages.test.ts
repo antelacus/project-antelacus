@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { getMetaMessage } from '../src/lib/seo';
 
-// CLAUDE.md: a key missing from a locale falls back to `en`. The shell's skip link depends on it.
+// AGENTS.md: a key missing from a locale falls back to `en`. The shell's skip link depends on it.
 
 test('a key missing from a locale falls back to the English text, not the key name', async () => {
   const english = await getMetaMessage('en', 'utility.language');

@@ -61,7 +61,7 @@
 | `tests/ui/*.ui.mjs`、`tests/ui/harness.mjs`、`tests/ui/manifest.mjs`（新）、`scripts/ui-check.sh`（新） | 界面闸门（§2.5） | acceptance |
 | `tests/runtime/acceptance.runtime.mjs`（改） | 需要页面能渲染的断言（语言、关于页）移入界面闸门的运行（`RUNTIME_DB=1` 对本地栈）；无库任务只留重定向、404、响应头 | acceptance |
 | `.github/workflows/check.yml`（改） | 删去从 `head-baseline.json` 读站点验证码的一行；新增任务 `ui`；`deploy.yml` 等它 | infra |
-| `eslint.config.mjs`、`CLAUDE.md` | 删去三条规则的降级；CLAUDE.md 的搜索与关于页两句随实现更新（`tests/claude-md.test.ts` 要求点名的路径存在） | infra |
+| `eslint.config.mjs`、`AGENTS.md` | 删去三条规则的降级；AGENTS.md 的搜索与关于页两句随实现更新（`tests/agents-md.test.ts` 要求点名的路径存在） | infra |
 
 删除：`PostCard`、`NoteCard`、`PhotoCard`、`ProjectCard`、`SearchModal`、`UtilityDropdown`、`TagList`（标签改为指向标签页的链接）、`src/content/pages/`、`next-mdx-remote`、`gray-matter`、`globals.css` 中的花园、瀑布流、呼吸、倾斜、墨色微变、纹理与暗色块、`Dockerfile` 中复制 `src/content` 的一行、`tests/runtime/fixtures/head-baseline.json` 与 §6-a 测试（其守护的标题、描述、规范地址、语言替代链接、分享图改由界面闸门逐项断言）。仓库文件在 Batch 2 的核对通过之后才删。
 

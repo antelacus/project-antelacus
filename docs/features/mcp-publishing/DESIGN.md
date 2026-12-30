@@ -5,7 +5,7 @@
 - 需求：`docs/features/mcp-publishing/REQ.md`
 - 现有写入路径与保存函数：`docs/features/content-publishing/DESIGN.md`；`supabase/migrations/` 里的 `save_content_item`
 - 迁移纪律：`docs/features/release-pipeline/REQ.md` §5.7
-- 路由登记与公开页面可缓存：项目 `CLAUDE.md`「Routing and languages」
+- 路由登记与公开页面可缓存：项目 `AGENTS.md`「Routing and languages」
 
 ### 1.2 术语
 见 REQ §1.4。本文另用：
