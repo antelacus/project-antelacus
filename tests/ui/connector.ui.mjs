@@ -20,13 +20,37 @@ test('acceptance mcp-publishing §5.1-g the connector account gets no admin page
   } finally { await close(); }
 });
 
-test('acceptance mcp-publishing §5.1-h consent: only the connector account approves, only for an allowed callback, and the admin session is untouched', async () => {
+test('acceptance mcp-publishing §5.1-h consent: the connector account reviews an HTTPS destination and the admin session is untouched', async () => {
   const { authorize, ADMIN_ACCOUNT, CONNECTOR_ACCOUNT } = await c();
-  assert.equal((await authorize({ approveAs: ADMIN_ACCOUNT })).approved, false, 'the admin approved');
-  assert.equal((await authorize({ approveAs: CONNECTOR_ACCOUNT, redirectUri: 'https://elsewhere.example/callback' })).approved, false, 'a callback off the list was approved');
-  const ok = await authorize({ approveAs: CONNECTOR_ACCOUNT, signedInAs: ADMIN_ACCOUNT });
+  assert.equal((await authorize({ approveAs: ADMIN_ACCOUNT })).refusal, 'credentials', 'the admin reached review');
+  const ok = await authorize({ approveAs: CONNECTOR_ACCOUNT, signedInAs: ADMIN_ACCOUNT, redirectUri: 'https://elsewhere.example/callback' });
   assert.equal(ok.approved, true);
   assert.equal(ok.browserUser, ADMIN_ACCOUNT.email, 'the browser session changed hands');
+});
+
+test('acceptance mcp-publishing §5.1-j review responses reveal no credentials or code, and another browser is shown only the sign-in form', async () => {
+  const { authorize, CONNECTOR_ACCOUNT } = await c();
+  const ok = await authorize({ approveAs: CONNECTOR_ACCOUNT, checkIsolation: true });
+  assert.equal(ok.approved, true);
+  assert.equal(ok.browserUser, null);
+  const denied = await authorize({ approveAs: CONNECTOR_ACCOUNT, decision: 'deny' });
+  assert.equal(denied.approved, false);
+  assert.equal(denied.refusal, 'access_denied');
+});
+
+test('acceptance mcp-publishing §5.1-k a returning client shows its target again, cancel keeps the old token, continue delivers a code', async () => {
+  const { authorize, connect, CONNECTOR_ACCOUNT, setSwitch } = await c();
+  const mcp = await connect({ mode: 'read' });
+  try {
+    const request = { approveAs: CONNECTOR_ACCOUNT, clientId: mcp.clientId };
+    const canceled = await authorize({ ...request, decision: 'deny' });
+    assert.equal(canceled.approved, false);
+    assert.equal(canceled.refusal, 'declined');
+    assert.ok((await mcp.tools()).includes('list_items'), 'cancel invalidated the original token');
+    assert.equal((await authorize(request)).approved, true);
+  } finally {
+    await setSwitch('off');
+  }
 });
 
 test('acceptance mcp-publishing §5.2-a/-b, §5.6-a/-e on the stack: a real authorization reads a seeded draft; at read no write tool is offered; off refuses', async () => {

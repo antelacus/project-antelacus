@@ -7,7 +7,7 @@ import { contentTypeSchema } from '@/lib/server/database.types';
 
 export const metadata = { title: 'Upload images · Admin' };
 
-// Where images enter the site for the connector (mcp-publishing REQ §5.5): the owner picks them here, Claude
+// Where images enter the site for the connector (mcp-publishing REQ §5.5): the owner picks them here, the client
 // reads them back and places them. It uploads and changes no item. Outside the (protected) group on
 // purpose: that layout sends a signed-out visitor to the login page with the admin's front page as the
 // way back, and whichever redirect lands first wins — here the way back must be this page.
@@ -23,8 +23,8 @@ export default async function UploadPage({ params }: { params: Promise<{ type: s
         <p style={{ marginBottom: '0.75rem', color: 'var(--color-seal)', fontSize: '0.95rem' }}>Connector</p>
         <h1 style={{ marginTop: 0 }}>Upload images</h1>
         <p style={{ marginBottom: '1.5rem', overflowWrap: 'anywhere' }}>
-          For the {type.data} <code>{slug}</code>. Choose the images, wait until each says uploaded, then tell Claude they are in.
-          Nothing on the site changes until Claude places them.
+          For the {type.data} <code>{slug}</code>. Choose the images, wait until each says uploaded, then tell the assistant that asked for them.
+          Nothing on the site changes until the assistant places them.
         </p>
         <UploadPanel type={type.data} slug={slug} />
       </section>

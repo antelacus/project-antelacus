@@ -30,7 +30,7 @@ What differs between the four content types (cache tag, section, relation, mappe
 
 Writes go through `/admin/content/<type>/<slug>` → `src/app/admin/(protected)/content/actions.ts` → `save_content_item`, a database function (in `supabase/migrations/`) that writes the row and its relations in one transaction; `scripts/db-function-check.sh` exercises it on a throwaway Postgres. After a save the action invalidates the type's tag; every page showing that content reads it through the tag, so nothing is revalidated by path. Images upload through `POST /api/admin/upload` into the `media` bucket.
 
-A second door writes the same way: the connector, `src/app/api/mcp/route.ts` (an MCP server for Claude; tools in `src/lib/server/connector/`). Both doors hand a whole item to `src/lib/server/publishing.ts`, the one place content is validated and saved, and each invalidates the tag itself. The connector exists only where `CONNECTOR_URL` is set, is governed by the one row of `connector_state` (off / read / full), and is operated from `docs/DEPLOYMENT.md`.
+A second door writes the same way: the connector, `src/app/api/mcp/route.ts` (an MCP server for any client the owner approves; tools in `src/lib/server/connector/`). Both doors hand a whole item to `src/lib/server/publishing.ts`, the one place content is validated and saved, and each invalidates the tag itself. The connector exists only where `CONNECTOR_URL` is set, is governed by the one row of `connector_state` (off / read / full), and is operated from `docs/DEPLOYMENT.md`.
 
 The about page is not content: one row per language in `site_pages`, read through `src/lib/pages.ts` (tag `pages`; the language fallback is `src/lib/page-locale.ts`) and edited, text only, at `/admin/pages/about`.
 
