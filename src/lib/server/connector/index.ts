@@ -15,7 +15,7 @@ export { EDITABLE_FIELDS, FIELDS } from './item';
 export { UPLOADS_PAGE_SIZE };
 export { readMode, type ConnectorMode } from './state';
 
-// What Claude can do on this site, all of it: the tools below and nothing else. One table says what each
+// What a connected client can do on this site, all of it: the tools below and nothing else. One table says what each
 // tool is, which switch positions offer it, and how it runs; the list a client sees and the dispatch of a
 // call are both read from it, so a tool that is not listed cannot be called (mcp-publishing DESIGN §4).
 

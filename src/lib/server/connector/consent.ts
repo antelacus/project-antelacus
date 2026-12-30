@@ -1,49 +1,131 @@
 import 'server-only';
 
+import { randomBytes } from 'node:crypto';
+
 import { createSupabasePublicServerClient } from '@/lib/supabase/public-server';
-import { connectorUrl, isAllowedCallback } from './config';
+import { answeredTarget, callbackTarget, connectorUrl, type CallbackTarget } from './config';
 import { CONNECTOR_ROLE } from './verify';
 
-// The consent page's one decision (mcp-publishing DESIGN §4): signs in with the credentials typed for this
-// one request, on a client of its own that keeps the session in memory — nothing reaches the browser's
-// cookies, so whoever is signed in to the admin stays signed in and the connector account never is.
+export const CONSENT_SECONDS = 5 * 60;
 
-export type ConsentRequest = { authorizationId: string; email: string; password: string; decision: 'approve' | 'deny' };
+type Client = ReturnType<typeof createSupabasePublicServerClient>;
+type Review = { target: CallbackTarget; clientName: string | null; approvedBefore: boolean };
+type Pending = {
+  client: Client;
+  authorizationId: string;
+  review: Review;
+  redirectUrl?: string;
+  expiresAt: number;
+  timer: NodeJS.Timeout;
+};
 
-export type ConsentOutcome =
-  | { ok: true; redirectUrl: string }
-  | { ok: false; reason: 'unavailable' | 'credentials' | 'authorization' | 'callback' | 'declined' };
+type Failure = { ok: false; reason: 'unavailable' | 'credentials' | 'authorization' | 'callback' | 'expired' | 'declined' };
+type Credentials = { authorizationId: string; email: string; password: string };
 
-export async function answerAuthorization({ authorizationId, email, password, decision }: ConsentRequest): Promise<ConsentOutcome> {
+// Next can bundle the action and page separately. This store assumes a single process (DESIGN §9).
+const shared = globalThis as typeof globalThis & { connectorConsents?: Map<string, Pending> };
+const pending = shared.connectorConsents ??= new Map<string, Pending>();
+
+async function signOut(client: Client) {
+  // Global sign-out would also revoke earlier connections.
+  await client.auth.signOut({ scope: 'local' }).catch(() => undefined);
+}
+
+// Remove before any await, even for a mismatched or expired submission.
+function take(handle: string) {
+  const entry = pending.get(handle);
+  if (entry) {
+    pending.delete(handle);
+    clearTimeout(entry.timer);
+  }
+  return entry;
+}
+
+export async function discardConsent(handle: string) {
+  const entry = take(handle);
+  if (entry) await signOut(entry.client);
+}
+
+export async function beginConsent({ authorizationId, email, password }: Credentials): Promise<{ ok: true; handle: string } | Failure> {
   if (!connectorUrl()) return { ok: false, reason: 'unavailable' };
 
-  const supabase = createSupabasePublicServerClient();
-  const { data: signedIn, error: signInError } = await supabase.auth.signInWithPassword({ email, password });
-  if (signInError || !signedIn.session) return { ok: false, reason: 'credentials' };
-
+  let client: Client | undefined;
+  let retained = false;
   try {
-    // Any other account, the admin's included, is answered like a wrong password.
-    if (signedIn.user.app_metadata?.role !== CONNECTOR_ROLE) return { ok: false, reason: 'credentials' };
+    client = createSupabasePublicServerClient();
+    const { data, error } = await client.auth.signInWithPassword({ email, password });
+    if (error || !data.session || data.user.app_metadata?.role !== CONNECTOR_ROLE) return { ok: false, reason: 'credentials' };
 
-    // Reading the details is what ties the pending authorization to this account; only then can it be answered.
-    const { data: details, error: detailsError } = await supabase.auth.oauth.getAuthorizationDetails(authorizationId);
-    if (detailsError || !details) return { ok: false, reason: 'authorization' };
+    // This read binds a pending request to the account. For a previously approved client it issues
+    // the code immediately, in place of the details. Keep that redirect out of the review.
+    const { data: details, error: failed } = await client.auth.oauth.getAuthorizationDetails(authorizationId);
+    if (failed || !details) return { ok: false, reason: 'authorization' };
+    const approvedBefore = !('authorization_id' in details);
+    if (!approvedBefore && details.authorization_id !== authorizationId) return { ok: false, reason: 'authorization' };
+    const target = approvedBefore ? answeredTarget(details.redirect_url) : callbackTarget(details.redirect_uri);
+    if (!target) return { ok: false, reason: 'callback' };
 
-    // This account approved this client before: the read above has already approved it again, and what came
-    // back is the redirect carrying the code. Not following it is all that is left to decide.
-    if (!('authorization_id' in details)) {
-      if (decision === 'deny') return { ok: false, reason: 'declined' };
-      return isAllowedCallback(details.redirect_url) ? { ok: true, redirectUrl: details.redirect_url } : { ok: false, reason: 'callback' };
-    }
-
-    if (!isAllowedCallback(details.redirect_uri)) return { ok: false, reason: 'callback' };
-    const { data: answer, error: answerError } = decision === 'approve'
-      ? await supabase.auth.oauth.approveAuthorization(authorizationId, { skipBrowserRedirect: true })
-      : await supabase.auth.oauth.denyAuthorization(authorizationId, { skipBrowserRedirect: true });
-    if (answerError || !answer) return { ok: false, reason: 'authorization' };
-    return isAllowedCallback(answer.redirect_url) ? { ok: true, redirectUrl: answer.redirect_url } : { ok: false, reason: 'callback' };
+    const handle = randomBytes(32).toString('base64url');
+    const timer = setTimeout(() => discardConsent(handle), CONSENT_SECONDS * 1000);
+    timer.unref();
+    pending.set(handle, {
+      client, authorizationId, timer, expiresAt: Date.now() + CONSENT_SECONDS * 1000,
+      review: { target, approvedBefore, clientName: approvedBefore ? null : details.client.name },
+      redirectUrl: approvedBefore ? details.redirect_url : undefined,
+    });
+    retained = true;
+    return { ok: true, handle };
+  } catch {
+    return { ok: false, reason: 'authorization' };
   } finally {
-    // This session only. A global sign-out would revoke every authorization the account has approved.
-    await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+    if (client && !retained) await signOut(client);
+  }
+}
+
+export function consentReview(handle: string, authorizationId: string): Review | null {
+  const entry = pending.get(handle);
+  if (!entry || entry.authorizationId !== authorizationId || Date.now() >= entry.expiresAt) return null;
+  return entry.review;
+}
+
+function checkedRedirect(redirectUrl: string, shown: CallbackTarget) {
+  const actual = answeredTarget(redirectUrl);
+  if (!actual || actual.address !== shown.address) return null;
+  // Count repeated names too. Auth may reorder the query when it adds the response.
+  const remaining = [...shown.parameters];
+  for (const name of actual.parameters) {
+    const index = remaining.indexOf(name);
+    if (index < 0) return null;
+    remaining.splice(index, 1);
+  }
+  return new URL(redirectUrl).href;
+}
+
+export async function answerAuthorization(handle: string, authorizationId: string, decision: 'approve' | 'deny'):
+  Promise<{ ok: true; redirectUrl: string } | Failure> {
+  const entry = take(handle);
+  if (!entry) return { ok: false, reason: 'expired' };
+
+  const { client, review } = entry;
+  try {
+    if (!connectorUrl()) return { ok: false, reason: 'unavailable' };
+    if (entry.authorizationId !== authorizationId || Date.now() >= entry.expiresAt) return { ok: false, reason: 'expired' };
+
+    let redirect = entry.redirectUrl;
+    if (review.approvedBefore) {
+      if (decision === 'deny') return { ok: false, reason: 'declined' };
+    } else {
+      const { data, error } = decision === 'approve'
+        ? await client.auth.oauth.approveAuthorization(authorizationId, { skipBrowserRedirect: true })
+        : await client.auth.oauth.denyAuthorization(authorizationId, { skipBrowserRedirect: true });
+      if (error || !data) return { ok: false, reason: 'authorization' };
+      redirect = data.redirect_url;
+    }
+    const redirectUrl = redirect && checkedRedirect(redirect, review.target);
+    return redirectUrl ? { ok: true, redirectUrl } : { ok: false, reason: 'callback' };
+  } catch {
+    return { ok: false, reason: 'authorization' };
+  } finally {
+    await signOut(client);
   }
 }

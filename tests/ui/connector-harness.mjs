@@ -1,4 +1,4 @@
-// The connector's side of the UI gate: a client as Claude is one. It finds where to authorise from the
+// The connector's side of the UI gate: an OAuth client. It finds where to authorise from the
 // connector's own 401, registers itself with the stack's OAuth server, sends a browser to the consent page
 // and trades the code for a token — then speaks MCP to the running app with it. Run only by
 // scripts/ui-check.sh, against the local stack.
@@ -124,18 +124,62 @@ async function sessionEmail(context) {
   }
 }
 
+// Inspect the actual HTML and action responses, including redirect headers. Never include their
+// contents in assertion errors. A 3xx with Location has no readable body in Playwright.
+async function reviewTraffic(responses, page, password, state) {
+  const records = await Promise.all(responses.map(async ({ response, read }) => {
+    const [headers, body] = await read;
+    assert.ok(headers && body !== null, 'could not inspect consent response');
+    return { url: response.url(), headers, body };
+  }));
+  const cookies = await page.context().cookies();
+  const html = await page.content();
+  const traffic = JSON.stringify([records, cookies, html, page.url()]);
+  assert.ok(responses.some(({ response }) => response.request().method() === 'POST'), 'no consent submission inspected');
+  assert.ok(!traffic.includes(password) && !traffic.includes(state), 'credentials or OAuth state reached the browser');
+  assert.ok(!/(?:[?&]|%3F|%26)(?:code|state)(?:=|%3D)|access_token|refresh_token|eyJ[\w-]+\.[\w-]+\.[\w-]+/i.test(traffic),
+    'an OAuth result or session reached the browser before confirmation');
+  const cookie = cookies.find((item) => item.name === 'connector-consent');
+  assert.ok(cookie?.httpOnly && cookie.sameSite === 'Strict' && cookie.path === '/admin/oauth/consent', 'missing or unprotected consent cookie');
+  const lifetime = cookie.expires - Date.now() / 1000;
+  assert.ok(lifetime >= 270 && lifetime <= 301, 'unexpected cookie lifetime');
+  assert.ok(!html.includes(cookie.value) && !records.some(({ url, headers, body }) =>
+    [url, headers.location, headers['x-action-redirect'], body].some((part) => part?.includes(cookie.value))), 'handle outside cookie');
+  return { traffic, cookie };
+}
+
+// Read on arrival: a later navigation can make the browser drop an earlier document's body. Never rejects,
+// because nothing may be waiting for it yet; what could not be read is null and fails in reviewTraffic.
+const readResponse = (response) => Promise.all([
+  response.allHeaders().catch(() => null),
+  response.text().catch((error) => (response.status() >= 300 && response.status() < 400 && /unavailable for redirect/i.test(error.message) ? '' : null)),
+]);
+
+async function expectSignIn(url, usedCookie) {
+  const other = await newContext();
+  try {
+    if (usedCookie) await other.addCookies([usedCookie]);
+    const copy = await other.newPage();
+    await copy.goto(url);
+    assert.equal(await copy.locator('button[name=decision]').count(), 0);
+    assert.ok(await copy.locator('input[type=password]').isVisible());
+  } finally { await other.close(); }
+}
+
 /**
  * One authorization, start to answer: registers a client for `redirectUri`, asks to be authorised, and
  * answers the consent page the stack sends the browser to with `approveAs`'s credentials. `signedInAs`
  * signs the browser in to the admin first. Nothing listens at the callback: the browser's request to it is
  * answered here, which is also what shows the site let the browser go there (DESIGN §10 DQ-11).
  */
-export async function authorize({ approveAs, decision = 'approve', redirectUri = CALLBACK, signedInAs } = {}) {
+export async function authorize({ approveAs, decision = 'approve', redirectUri = CALLBACK, signedInAs, clientId, checkIsolation = false } = {}) {
   const { authorize: endpoint, resource } = await discover();
-  const clientId = await register(redirectUri);
+  const returning = Boolean(clientId);
+  clientId ??= await register(redirectUri);
+  const state = b64url(randomBytes(24));
   const verifier = b64url(randomBytes(32));
   const query = new URLSearchParams({
-    response_type: 'code', client_id: clientId, redirect_uri: redirectUri, state: 'ui-gate', resource,
+    response_type: 'code', client_id: clientId, redirect_uri: redirectUri, state, resource,
     code_challenge: b64url(createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256',
   });
   const started = await fetch(`${endpoint}?${query}`, { redirect: 'manual', headers: { apikey: need('UI_SUPABASE_PUBLISHABLE_KEY') } });
@@ -154,16 +198,60 @@ export async function authorize({ approveAs, decision = 'approve', redirectUri =
     }
     const callback = new URL(redirectUri);
     const isCallback = (url) => url.origin === callback.origin && url.pathname === callback.pathname;
-    await context.route(isCallback, (route) => route.fulfill({ status: 200, contentType: 'text/plain', body: 'callback' }));
+    let callbackRequests = 0;
+    await context.route(isCallback, (route) => {
+      callbackRequests++;
+      return route.fulfill({ status: 200, contentType: 'text/plain', body: 'callback' });
+    });
+    const responses = [];
+    const record = (response) => {
+      if (new URL(response.url()).pathname === '/admin/oauth/consent') responses.push({ response, read: readResponse(response) });
+    };
+    page.on('response', record);
     await page.goto(consentUrl);
+    assert.equal(await page.locator('button[name=decision]').count(), 0);
     await page.fill('input[name=email]', approveAs.email);
     await page.fill('input[name=password]', approveAs.password);
     await Promise.all([
+      page.waitForURL((url) => isCallback(url) || url.searchParams.has('review') || url.searchParams.has('error')),
+      page.getByRole('button', { name: 'Review request' }).click(),
+    ]);
+    assert.equal(callbackRequests, 0, 'the first step delivered a result');
+    const reviewed = new URL(page.url());
+    if (reviewed.searchParams.has('error')) {
+      assert.equal(await page.locator('button[name=decision]').count(), 0);
+      return { approved: false, refusal: reviewed.searchParams.get('error') };
+    }
+    const approve = page.getByRole('button', { name: returning ? 'Continue' : 'Approve', exact: true });
+    const deny = page.getByRole('button', { name: returning ? 'Cancel' : 'Deny', exact: true });
+    await approve.waitFor();
+    await deny.waitFor();
+    assert.equal(await page.locator('input[type=password]').count(), 0);
+    assert.ok(await page.getByText(callback.host, { exact: true }).isVisible(), 'callback host missing');
+    assert.ok(await page.getByText(callback.origin + callback.pathname, { exact: true }).isVisible(), 'callback address missing');
+    if (LOOPBACK.has(callback.hostname)) assert.ok(await page.getByText(/program on this device/i).isVisible());
+    if (returning) {
+      assert.ok(await page.getByText(/this does not disconnect earlier connections/i).isVisible());
+      assert.ok(await page.getByText(/name is unavailable/i).isVisible());
+    } else {
+      assert.ok(await page.getByText(/self-reported, not verified/i).isVisible());
+      assert.ok(await page.getByText('ui-gate', { exact: true }).isVisible());
+    }
+    page.off('response', record);
+    // Inspect a fresh context so that the admin's own session cannot mask a leaked token.
+    const before = signedInAs ? null : await reviewTraffic(responses, page, approveAs.password, state);
+    if (checkIsolation) await expectSignIn(reviewed.href);
+    await Promise.all([
       page.waitForURL((url) => isCallback(url) || url.searchParams.has('error')),
-      page.click(`button[name=decision][value=${decision}]`),
+      (decision === 'approve' ? approve : deny).click(),
     ]);
     const landed = new URL(page.url());
+    assert.equal((await context.cookies()).some((cookie) => cookie.name === 'connector-consent'), false, 'used handle cookie survived');
+    assert.equal(callbackRequests, returning && decision === 'deny' ? 0 : 1);
+    if (isCallback(landed)) assert.ok(landed.searchParams.get('state') === state, 'callback state mismatch');
     const code = isCallback(landed) ? landed.searchParams.get('code') : null;
+    if (code && before) assert.ok(!before.traffic.includes(code), 'authorization code reached the browser before confirmation');
+    if (checkIsolation) await expectSignIn(reviewed.href, before.cookie);
     return { approved: Boolean(code), code, verifier, clientId, redirectUri, refusal: landed.searchParams.get('error'), browserUser: await sessionEmail(context) };
   } finally {
     await context.close();
@@ -197,9 +285,9 @@ export async function connect({ mode = 'full' } = {}) {
     });
     const { access_token: access } = await res.json();
     assert.ok(access, `the token endpoint answered ${res.status}`);
-    return access;
+    return { access, clientId: grant.clientId };
   })();
-  const access = await granted;
+  const { access, clientId } = await granted;
   await setSwitch(mode);
 
   // A reply is one JSON document, or the same document as the single event of a stream.
@@ -209,7 +297,7 @@ export async function connect({ mode = 'full' } = {}) {
     return JSON.parse(/^data: (.*)$/m.exec(text)?.[1] ?? text);
   };
   return {
-    base: BASE,
+    base: BASE, clientId,
     /** The same token sent past the connector, straight to the stack's data API, as its holder could. */
     direct: (query) => fetch(`${STACK}/rest/v1/${query}`, { headers: { apikey: need('UI_SUPABASE_PUBLISHABLE_KEY'), authorization: `Bearer ${access}` } }),
     /** The raw response to one protocol request, for the refusals that are not tool results. */
