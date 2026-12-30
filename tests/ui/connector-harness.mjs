@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { BASE, browserFor } from './harness.mjs';
 import { CONTEXTS } from './manifest.mjs';
+import { captureResponses } from './response-capture.mjs';
 
 const need = (name) => {
   const value = process.env[name];
@@ -124,18 +125,15 @@ async function sessionEmail(context) {
   }
 }
 
-// Inspect the actual HTML and action responses, including redirect headers. Never include their
-// contents in assertion errors. A 3xx with Location has no readable body in Playwright.
-async function reviewTraffic(responses, page, password, state) {
-  const records = await Promise.all(responses.map(async ({ response, read }) => {
-    const [headers, body] = await read;
-    assert.ok(headers && body !== null, 'could not inspect consent response');
-    return { url: response.url(), headers, body };
-  }));
+const isConsent = (url) => url.pathname === '/admin/oauth/consent';
+
+// Looks through everything the browser was sent before the confirmation: every consent response, headers and
+// body, and what the page, its address and the cookies hold. Never puts their contents in an assertion error.
+async function reviewTraffic(records, page, password, state) {
   const cookies = await page.context().cookies();
   const html = await page.content();
   const traffic = JSON.stringify([records, cookies, html, page.url()]);
-  assert.ok(responses.some(({ response }) => response.request().method() === 'POST'), 'no consent submission inspected');
+  assert.ok(records.some(({ method }) => method === 'POST'), 'no consent submission inspected');
   assert.ok(!traffic.includes(password) && !traffic.includes(state), 'credentials or OAuth state reached the browser');
   assert.ok(!/(?:[?&]|%3F|%26)(?:code|state)(?:=|%3D)|access_token|refresh_token|eyJ[\w-]+\.[\w-]+\.[\w-]+/i.test(traffic),
     'an OAuth result or session reached the browser before confirmation');
@@ -144,16 +142,9 @@ async function reviewTraffic(responses, page, password, state) {
   const lifetime = cookie.expires - Date.now() / 1000;
   assert.ok(lifetime >= 270 && lifetime <= 301, 'unexpected cookie lifetime');
   assert.ok(!html.includes(cookie.value) && !records.some(({ url, headers, body }) =>
-    [url, headers.location, headers['x-action-redirect'], body].some((part) => part?.includes(cookie.value))), 'handle outside cookie');
+    [url, body, ...headers.filter(({ name }) => name.toLowerCase() !== 'set-cookie').map(({ value }) => value)].some((part) => part.includes(cookie.value))), 'handle outside cookie');
   return { traffic, cookie };
 }
-
-// Read on arrival: a later navigation can make the browser drop an earlier document's body. Never rejects,
-// because nothing may be waiting for it yet; what could not be read is null and fails in reviewTraffic.
-const readResponse = (response) => Promise.all([
-  response.allHeaders().catch(() => null),
-  response.text().catch((error) => (response.status() >= 300 && response.status() < 400 && /unavailable for redirect/i.test(error.message) ? '' : null)),
-]);
 
 async function expectSignIn(url, usedCookie) {
   const other = await newContext();
@@ -203,12 +194,12 @@ export async function authorize({ approveAs, decision = 'approve', redirectUri =
       callbackRequests++;
       return route.fulfill({ status: 200, contentType: 'text/plain', body: 'callback' });
     });
-    const responses = [];
-    const record = (response) => {
-      if (new URL(response.url()).pathname === '/admin/oauth/consent') responses.push({ response, read: readResponse(response) });
-    };
-    page.on('response', record);
+    // The admin's own session would mask a leaked token, so that run is not inspected: its responses reach the
+    // browser untouched, which also keeps one run where the browser itself takes the cookie from the network.
+    const capture = signedInAs ? null : await captureResponses(page, isConsent);
     await page.goto(consentUrl);
+    // The page's script must be running: before it is, the form is sent as a plain POST and answered by a redirect.
+    await page.waitForLoadState('networkidle');
     assert.equal(await page.locator('button[name=decision]').count(), 0);
     await page.fill('input[name=email]', approveAs.email);
     await page.fill('input[name=password]', approveAs.password);
@@ -237,10 +228,10 @@ export async function authorize({ approveAs, decision = 'approve', redirectUri =
       assert.ok(await page.getByText(/self-reported, not verified/i).isVisible());
       assert.ok(await page.getByText('ui-gate', { exact: true }).isVisible());
     }
-    page.off('response', record);
-    // Inspect a fresh context so that the admin's own session cannot mask a leaked token.
-    const before = signedInAs ? null : await reviewTraffic(responses, page, approveAs.password, state);
     if (checkIsolation) await expectSignIn(reviewed.href);
+    // Last before the confirmation, so that nothing sent before it goes unread.
+    const before = capture && await reviewTraffic(await capture.finish(), page, approveAs.password, state);
+    assert.equal(callbackRequests, 0, 'a result was delivered before the confirmation');
     await Promise.all([
       page.waitForURL((url) => isCallback(url) || url.searchParams.has('error')),
       (decision === 'approve' ? approve : deny).click(),
